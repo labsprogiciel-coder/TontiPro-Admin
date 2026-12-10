@@ -2,10 +2,11 @@ import { useState, useMemo } from 'react'
 import { useMutation, useQuery } from 'convex/react'
 import { api } from '../../convex/_generated/api'
 import { I } from '../icons'
-import { downloadCsv, errorMessage, fmt, fmtDateTime, initials, SortHead, pressable, relTime, KpiSkeleton, TableSkeleton, PageHeader, SearchInput, FilterCards, TableHead } from '../components'
+import { downloadCsv, errorMessage, fmt, fmtDateTime, fmtPhone, initials, SortHead, pressable, relTime, KpiSkeleton, TableSkeleton, PageHeader, SearchInput, FilterCards, TableHead } from '../components'
 import { Pager, usePaged } from '../components/Pager'
 import IdDocument from '../components/IdDocument'
 import ClientProfile from '../components/ClientProfile'
+import { EditClientDialog, NewClientDialog } from '../components/ClientForms'
 import { ImportButton } from '../components/ImportDialog'
 import { useDialog } from '../components/useDialog'
 
@@ -56,59 +57,94 @@ const ClientStatus = ({ status }) => {
   return <span className={"tag " + s.cls}>{s.label}</span>
 }
 
+/** Onboarding steps for the drawer's "Suivi" list, done or still open. */
+function followUp(client, images) {
+  return [
+    ["Numéro de pièce renseigné", !!client.idNumber],
+    ["Photos de la pièce (recto et verso)", images ? !!(images.front && images.back) : null],
+    ["Identité vérifiée par un superviseur", client.status === "actif"],
+    ["Produit attribué", !!client.productId],
+    ["Premier dépôt", client.txCount > 0],
+  ]
+}
+
 /**
- * Client detail drawer: who the client is (header), three key figures in one
- * row, the profile as a compact two-column grid, then the recent movements.
- * Deposits and withdrawals are recorded on the TPE, so the only action here is
- * calling the client.
+ * Client detail drawer: who the client is with the actions on the same line
+ * (call, edit, close), the balance in large figures and three small ones, the
+ * properties and ID photos, the onboarding follow-up, the profile, then the
+ * recent movements. Deposits and withdrawals are recorded on the TPE.
  */
-function ClientDrawer({ client, onClose }) {
+function ClientDrawer({ client, onClose, onEdit }) {
+  const me = useQuery(api.users.me)
   const history = useQuery(api.admin.customerHistory, client ? { customerId: client.id } : "skip")
+  const images = useQuery(api.customers.idImages, client ? { customerId: client.id } : "skip")
   const ref = useDialog(onClose, !!client)
   if (!client) return null
-  const since = new Date(client.joined).toLocaleDateString("fr-FR", { month: "long", year: "numeric" })
+  const since = new Date(client.joined).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })
+  const steps = followUp(client, images)
+  const open = steps.filter(([, ok]) => ok === false).length
+  const usual = client.profile?.commitmentAmount
   return (
     <>
       <div className="drawer-scrim" onClick={onClose}/>
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label={`Client ${client.name}`} ref={ref} tabIndex={-1}>
+      <aside className="drawer cd" role="dialog" aria-modal="true" aria-label={`Client ${client.name}`} ref={ref} tabIndex={-1}>
         <div className="drawer-head">
-          <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-            <div className="avatar lg">{initials(client.name)}</div>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <span style={{ fontWeight: 600, fontSize: 16, letterSpacing: "-0.015em" }}>{client.name}</span>
-                <ClientStatus status={client.status} />
-              </div>
-              <div className="cell-sub" style={{ marginTop: 2 }}>
-                <span style={{ fontFamily: "var(--font-mono)" }}>{client.phone}</span> · client depuis {since}
-              </div>
-            </div>
+          <div className="avatar lg">{initials(client.name)}</div>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="cd-name">{client.name}</div>
+            <div className="cell-sub" style={{ fontVariantNumeric: "tabular-nums" }}>{fmtPhone(client.phone)}</div>
           </div>
-          <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+          <div className="cd-acts">
             {client.phone && (
-              <a className="btn sm" href={`tel:${client.phone}`} title={`Appeler ${client.phone}`}>
-                <I.Phone size={14}/>Appeler
+              <a className="ib pri" href={`tel:${client.phone}`} title={`Appeler ${fmtPhone(client.phone)}`} aria-label="Appeler">
+                <I.Phone size={16}/>
               </a>
             )}
-            <button className="btn ghost sm" onClick={onClose} style={{ padding: 6 }} aria-label="Fermer">✕</button>
+            {me?.can?.editCustomers && (
+              <button className="ib" onClick={() => onEdit(client)} title="Modifier" aria-label="Modifier le client"><I.Edit size={16}/></button>
+            )}
+            <i className="vr" aria-hidden="true"/>
+            <button className="ib ghost" onClick={onClose} aria-label="Fermer">✕</button>
           </div>
         </div>
 
-        <div className="drawer-body" style={{ gap: 18 }}>
+        <div className="drawer-body">
+          <div>
+            <div className="cd-bal">{fmt(client.balance)}<span className="u">FCFA</span></div>
+            <div className="cell-sub" style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 4 }}>
+              <ClientStatus status={client.status} /> client depuis le {since}
+            </div>
+          </div>
           <div className="stat-grid cols-3">
-            <div className="stat"><div className="cell-sub">Solde</div><div className="stat-v">{fmt(client.balance)}<span className="u">FCFA</span></div></div>
-            <div className="stat"><div className="cell-sub">Dépôts ce mois</div><div className="stat-v">{fmt(client.monthlyAvg)}<span className="u">FCFA</span></div></div>
+            <div className="stat"><div className="cell-sub">Dépôts ce mois</div><div className="stat-v">{fmt(client.monthlyAvg)}</div></div>
             <div className="stat"><div className="cell-sub">Mouvements</div><div className="stat-v">{client.txCount}</div></div>
+            <div className="stat"><div className="cell-sub">Dépôt habituel</div><div className="stat-v">{usual ? fmt(usual) : "—"}</div></div>
           </div>
 
           <dl className="field-grid">
-            <div><dt>Agence</dt><dd>{client.branch}</dd></div>
             <div><dt>Agent référent</dt><dd>{client.agent}</dd></div>
-            <div><dt>Pièce d'identité</dt><dd style={{ fontFamily: client.idNumber ? "var(--font-mono)" : undefined }}>{client.idNumber || <span className="cell-sub">Non renseignée</span>}</dd></div>
             <div><dt>Dernier mouvement</dt><dd>{client.lastTx ? relTime(client.lastTx) : <span className="cell-sub">Aucun</span>}</dd></div>
+            <div><dt>Pièce d'identité</dt><dd className={client.idNumber ? "mono" : undefined}>{client.idNumber || <span className="cell-sub">Non renseignée</span>}</dd></div>
+            <div><dt>Agence</dt><dd>{client.branch}</dd></div>
             <div className="span-2"><dt>Produit</dt><dd><ProductField client={client} /></dd></div>
             <div className="span-2"><dt>Pièce d'identité · photos</dt><dd><IdDocument customerId={client.id} /></dd></div>
           </dl>
+
+          <section className="drawer-section" aria-labelledby="cd-suivi">
+            <div style={{ display: "flex", alignItems: "baseline", marginBottom: 6 }}>
+              <div id="cd-suivi" className="card-title">Suivi</div>
+              <span className="cell-sub" style={{ marginLeft: "auto" }}>{open === 0 ? "complet" : `${open} à faire`}</span>
+            </div>
+            <ul className="cd-steps">
+              {steps.map(([label, ok]) => (
+                <li key={label} className={ok ? "ok" : ok === null ? "" : "todo"}>
+                  <i aria-hidden="true">{ok ? <I.Check size={12} strokeWidth={2.4}/> : null}</i>
+                  <span>{label}</span>
+                  <span className="sr-only">{ok ? "fait" : ok === null ? "chargement" : "à faire"}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
 
           <ClientProfile key={client.id} client={client} />
 
@@ -153,6 +189,9 @@ export default function ClientsPage({ intent }) {
   const [view, setView] = useState("table")
   const [selected, setSelected] = useState(new Set())
   const [openClient, setOpenClient] = useState(intent?.clientId ? { id: intent.clientId } : null)
+  const [creating, setCreating] = useState(false)
+  const [editing, setEditing] = useState(null)
+  const me = useQuery(api.users.me)
 
   const rows = useQuery(api.admin.listCustomers)
   const CLIENTS = rows ?? []
@@ -217,6 +256,9 @@ export default function ClientsPage({ intent }) {
         sub={rows ? `${counts.tous} client${counts.tous > 1 ? "s" : ""} · ${fmt(sumBalance)} FCFA d'épargne` : undefined}>
         <button className="btn" onClick={exportCsv} disabled={!filtered.length}><I.Export size={14}/>Exporter</button>
         <ImportButton kind="customers" />
+        {me?.can?.editCustomers && (
+          <button className="btn primary" onClick={() => setCreating(true)}><I.Plus size={14}/>Nouveau client</button>
+        )}
       </PageHeader>
 
       {rows === undefined ? <KpiSkeleton /> : <FilterCards items={FILTERS} value={seg} onChange={setSeg} label="Filtrer par statut" />}
@@ -272,7 +314,7 @@ export default function ClientsPage({ intent }) {
                         <div className="avatar sm">{initials(c.name)}</div>
                         <div>
                           <div style={{ fontWeight: 550 }}>{c.name}</div>
-                          <div className="cell-sub">{c.phone}</div>
+                          <div className="cell-sub">{fmtPhone(c.phone)}</div>
                         </div>
                       </div>
                     </td>
@@ -310,7 +352,7 @@ export default function ClientsPage({ intent }) {
                   <div className="avatar lg">{initials(c.name)}</div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 600 }}>{c.name}</div>
-                    <div className="cell-sub">{c.phone}</div>
+                    <div className="cell-sub">{fmtPhone(c.phone)}</div>
                   </div>
                   <ClientStatus status={c.status} />
                 </div>
@@ -336,7 +378,16 @@ export default function ClientsPage({ intent }) {
       </div>
 
       {/* Latest row, so edits made in the drawer show up in it */}
-      <ClientDrawer client={openClient && ((rows ?? []).find(r => r.id === openClient.id) ?? (openClient.name ? openClient : null))} onClose={() => setOpenClient(null)} />
+      {!editing && (
+        <ClientDrawer client={openClient && ((rows ?? []).find(r => r.id === openClient.id) ?? (openClient.name ? openClient : null))}
+          onClose={() => setOpenClient(null)} onEdit={setEditing} />
+      )}
+      {editing && <EditClientDialog client={(rows ?? []).find(r => r.id === editing.id) ?? editing} onClose={() => setEditing(null)} />}
+      {creating && (
+        <NewClientDialog onClose={() => setCreating(false)}
+          onCreated={(id) => { setCreating(false); setSeg("tous"); setQ(""); setOpenClient({ id }) }}
+          onOpenClient={(id) => { setCreating(false); setOpenClient({ id }) }} />
+      )}
     </div>
   )
 }

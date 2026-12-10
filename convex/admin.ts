@@ -142,6 +142,8 @@ function customerRows(data: Ledger, now: number) {
         activityType: c.metadata?.activityType ?? null,
         activity: c.metadata?.activity ?? null,
         address: c.metadata?.address ?? null,
+        landmarks: c.metadata?.landmarks ?? null,
+        commitmentAmount: c.metadata?.commitmentAmount ?? null,
       },
       branch: branch?.name ?? "—",
       village: branch?.location.split(",")[0] ?? "—",
