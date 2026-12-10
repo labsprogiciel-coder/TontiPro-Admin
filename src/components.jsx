@@ -56,6 +56,16 @@ export function fmtDateTime(ts) {
   return `${d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}, ${time}`
 }
 
+/**
+ * A phone number for reading: Ivorian numbers (+225 and 10 digits) lose the
+ * prefix and are grouped by twos, "+2250562178063" → "05 62 17 80 63".
+ * Anything else is returned as stored.
+ */
+export function fmtPhone(phone) {
+  const m = /^\+225(\d{10})$/.exec(phone ?? "")
+  return m ? m[1].replace(/(\d{2})(?=\d)/g, "$1 ") : (phone ?? "")
+}
+
 // Server errors → French. ConvexError codes pass through in production; plain
 // Error messages are matched by substring (production redacts those, hence
 // the generic fallback).

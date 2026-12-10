@@ -26,6 +26,8 @@ const metadataValidator = v.object({
   activityType: v.optional(oneOf(ACTIVITY_TYPES)),
   activity: v.optional(v.union(v.string(), v.null())), // e.g. "Boutique alimentaire, marché central"
   address: v.optional(v.string()),
+  // What a collector sees on arrival, e.g. "allée des pagnes, en face de la pharmacie"
+  landmarks: v.optional(v.union(v.string(), v.null())),
   groupName: v.optional(v.string()),
   commitmentAmount: v.optional(v.number()),
   collectionFrequency: v.optional(v.string()),
@@ -51,6 +53,7 @@ export function cleanProfile<T extends Record<string, unknown>>(metadata: T, now
     if (val === null || val === "") out[k] = undefined;
   }
   if (typeof out.activity === "string") out.activity = out.activity.trim().slice(0, 120) || undefined;
+  if (typeof out.landmarks === "string") out.landmarks = out.landmarks.trim().slice(0, 200) || undefined;
   const year = new Date(now).getUTCFullYear();
   if (out.birthYear !== undefined) {
     const y = out.birthYear as number;

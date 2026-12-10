@@ -36,6 +36,8 @@ export const I = {
   Folder:   (p) => <Icon {...p}><path d="M3.5 7a2 2 0 0 1 2-2h3.5l2 2h7.5a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7z"/></Icon>,
   Sparkle:  (p) => <Icon {...p}><path d="M12 4v6M12 14v6M4 12h6M14 12h6M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/></Icon>,
   Home:     (p) => <Icon {...p}><path d="M4 11 12 4l8 7"/><path d="M6 9.5V20h12V9.5"/></Icon>,
+  Lock:     (p) => <Icon {...p}><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></Icon>,
+  Edit:     (p) => <Icon {...p}><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></Icon>,
   Alert:    (p) => <Icon {...p}><path d="M12 4 2.5 20h19z"/><path d="M12 10v4.5M12 17.2v.1"/></Icon>,
   Logout:   (p) => <Icon {...p}><path d="M14 4.5h3.5a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H14M10 16l-4-4 4-4M6 12h10"/></Icon>,
 }
