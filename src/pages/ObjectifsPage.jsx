@@ -4,7 +4,6 @@ import { api } from '../../convex/_generated/api'
 import { I } from '../icons'
 import { downloadCsv, errorMessage, fmt, initials, SortHead, keyActivate, KPI, PageHeader, PageSkeleton, SearchInput } from '../components'
 import { Pager, usePaged } from '../components/Pager'
-import Novu from '../components/Inbox'
 import { useDialog } from '../components/useDialog'
 import { confirmDialog } from '../components/ConfirmDialog'
 
@@ -342,7 +341,7 @@ export default function ObjectifsPage() {
   if (data === undefined) {
     return (
       <div className="objectifs-page">
-        <PageHeader crumbs={["Objectifs"]} title="Objectifs d'épargne"><Novu /></PageHeader>
+        <PageHeader crumbs={["Objectifs"]} title="Objectifs d'épargne" />
         <PageSkeleton />
       </div>
     )
@@ -354,7 +353,6 @@ export default function ObjectifsPage() {
         crumbs={["Objectifs"]}
         title="Objectifs d'épargne"
       >
-        <Novu />
       </PageHeader>
 
       <section className="kpi-row">

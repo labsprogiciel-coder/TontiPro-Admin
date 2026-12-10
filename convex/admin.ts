@@ -280,7 +280,87 @@ export const dashboard = query({
         };
       });
 
+    // "À traiter": what waits on the back office, most urgent first
+    const pending = data.disbursements.filter((d) => d.status === "pending");
+    const today = new Date(now).toISOString().split("T")[0];
+    const dayStart = startOfDay(now);
+    const [discrepancies, lastCheck, closedToday] = await Promise.all([
+      ctx.db
+        .query("reconciliations")
+        .withIndex("by_branch_status", (q) => q.eq("branchId", branchId).eq("status", "discrepancy"))
+        .filter((q) => q.gte(q.field("timestamp"), now - 7 * DAY))
+        .collect(),
+      ctx.db.query("ledgerChecks").order("desc").first(),
+      Promise.all(
+        data.users.map((u) =>
+          ctx.db
+            .query("reconciliations")
+            .withIndex("by_agent_date", (q) => q.eq("agentId", u._id).eq("date", today))
+            .first(),
+        ),
+      ),
+    ]);
+    // Agents who collected today and whose cash isn't counted yet (as openSessions)
+    const closed = new Set(closedToday.flatMap((r) => (r ? [r.agentId] : [])));
+    const openSessions = new Set(
+      data.transactions
+        .filter(
+          (t) =>
+            t.timestamp >= dayStart && t.status === "completed" && !t.imported && !closed.has(t.agentId),
+        )
+        .map((t) => t.agentId),
+    ).size;
+    const latestGap = discrepancies.sort((a, b) => b.timestamp - a.timestamp)[0];
+    const todo = {
+      disbursements: {
+        count: pending.length,
+        amount: sum(pending),
+        oldest: pending.length ? Math.min(...pending.map((d) => d.timestamp)) : null,
+      },
+      discrepancies: {
+        count: discrepancies.length,
+        variance: discrepancies.reduce((s, r) => s + r.variance, 0),
+        latest: latestGap
+          ? { agent: users.get(latestGap.agentId)?.fullName ?? "—", variance: latestGap.variance, date: latestGap.date }
+          : null,
+      },
+      openSessions,
+      prospects: data.customers.filter((c) => c.status === "prospect").length,
+      ledger: lastCheck
+        ? {
+            at: lastCheck.at,
+            ok: !lastCheck.error && lastCheck.mismatches.length === 0,
+            mismatches: lastCheck.mismatches.length,
+            failed: !!lastCheck.error,
+          }
+        : null,
+    };
+
+    // Field collections per agent per day over the last 28 days (heatmap)
+    const heatStart = dayStart - 27 * DAY;
+    const heat = new Map<Id<"users">, number[]>();
+    for (const t of deposits) {
+      if (t.timestamp < heatStart || t.imported || t.channel === "api") continue;
+      const row = heat.get(t.agentId) ?? Array(28).fill(0);
+      row[Math.floor((t.timestamp - heatStart) / DAY)] += t.amount;
+      heat.set(t.agentId, row);
+    }
+    const heatmap = {
+      start: heatStart,
+      agents: [...heat.entries()]
+        .map(([agentId, days]) => ({
+          id: agentId as string,
+          name: users.get(agentId)?.fullName ?? "—",
+          days,
+          total: days.reduce((s, x) => s + x, 0),
+        }))
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 8),
+    };
+
     return {
+      todo,
+      heatmap,
       kpis: {
         activeClients: data.customers.filter((c) => c.status === "verified").length,
         newClientsMonth: data.customers.filter((c) => c._creationTime >= monthStart).length,

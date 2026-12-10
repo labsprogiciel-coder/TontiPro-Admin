@@ -2,7 +2,6 @@ import { useState, useMemo } from 'react'
 import { useQuery, useMutation } from 'convex/react'
 import { api } from '../../convex/_generated/api'
 import { I } from '../icons'
-import Novu from '../components/Inbox'
 import { errorMessage, fmt, fmtDateTime, fmtDuration, initials, mapUrl, KpiSkeleton, TableSkeleton, PageHeader, SearchInput } from '../components'
 import { Pager, usePaged } from '../components/Pager'
 import { ImportButton } from '../components/ImportDialog'
@@ -205,7 +204,6 @@ export default function TransactionsPage() {
         title="Transactions"
       >
         <ImportButton kind="transactions" />
-        <Novu />
       </PageHeader>
 
       {rows === undefined ? <KpiSkeleton /> : (

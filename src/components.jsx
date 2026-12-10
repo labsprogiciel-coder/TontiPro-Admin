@@ -5,6 +5,7 @@ import { api } from '../convex/_generated/api'
 import { I } from './icons'
 import { MizoMark, MizoWordmark } from './components/Brand'
 import { canOpenPage } from './access'
+import Novu from './components/Inbox'
 
 /** Format a number with French thousands separators. */
 export function fmt(n) {
@@ -258,27 +259,39 @@ export function SearchInput({ placeholder, value, onChange, width = 240 }) {
 }
 
 /**
- * Page top bar with breadcrumbs, title, optional `sub` line and actions (`children`).
- * crumbs: string[] — segments after "Mizo", e.g. ["Admin", "Agents & TPE"]
+ * Top of every page: the header bar (breadcrumb, notifications) and the
+ * title row (title, optional `sub` line, the page's own actions as `children`).
+ * crumbs: string[] after the agency, e.g. ["Réconciliation", "Session du 9 déc."].
+ * The page title is the last crumb unless `crumbs` already ends with it.
  */
-export function PageHeader({ crumbs = [], title, children }) {
-  const allCrumbs = title ? [...crumbs, title] : crumbs
+export function PageHeader({ crumbs = [], title, sub, children }) {
+  const me = useQuery(api.users.me)
+  const trail = [me?.branch ?? "Agence", ...crumbs]
   return (
     <>
-    <header className="topbar">
-      <div className="crumbs">
-        <strong>Mizo</strong>
-        {allCrumbs.map((c, i) => (
-          <span key={c}>
-            <span className="crumb-sep">/</span>
-            {i === allCrumbs.length - 1 ? <span className="crumb-current">{c}</span> : c}
-          </span>
-        ))}
-      </div>
-      <div className="topbar-right">
-        {children}
-      </div>
-    </header>
+      <header className="app-header">
+        <nav className="crumbs" aria-label="Fil d'Ariane">
+          <I.Home size={16} aria-hidden="true" />
+          {trail.map((c, i) => (
+            <span key={i} className="crumb">
+              <span className="crumb-sep" aria-hidden="true">/</span>
+              {i === trail.length - 1
+                ? <span className="crumb-current" aria-current="page">{c}</span>
+                : <span>{c}</span>}
+            </span>
+          ))}
+        </nav>
+        <div className="app-header-right"><Novu /></div>
+      </header>
+      {(title || children) && (
+        <div className="page-top">
+          <div style={{ minWidth: 0 }}>
+            {title && <h1 className="h1">{title}</h1>}
+            {sub && <p className="h1-sub">{sub}</p>}
+          </div>
+          {children && <div className="page-actions">{children}</div>}
+        </div>
+      )}
     </>
   )
 }
@@ -344,6 +357,15 @@ export function Sidebar({ active, setActive }) {
           <div className="brand-sub">Gestion d'épargne</div>
         </div>
       </div>
+      {me?.branch && (
+        <div className="agency" title={me.organization?.name ? `${me.branch} · ${me.organization.name}` : me.branch}>
+          <span className="agency-mark" aria-hidden="true">{me.branch.replace(/^Agence\s+/i, "")[0]?.toUpperCase()}</span>
+          <div style={{ minWidth: 0 }}>
+            <div className="agency-name">{me.branch}</div>
+            {me.organization?.name && <div className="agency-org">{me.organization.name}</div>}
+          </div>
+        </div>
+      )}
       {items.map(group => (
         <div className="nav-group" key={group.group}>
           <div className="nav-label">{group.group}</div>
@@ -363,24 +385,12 @@ export function Sidebar({ active, setActive }) {
         <div style={{ minWidth: 0, flex: 1 }}>
           <div className="user-name">{me?.name ?? "…"}</div>
           <div className="user-role">
-            {[me?.roles?.map(r => ROLE_LABELS[r] ?? r).join(", ") || "Aucun rôle", me?.branch].filter(Boolean).join(" · ")}
+            {me?.roles?.map(r => ROLE_LABELS[r] ?? r).join(", ") || "Aucun rôle"}
           </div>
         </div>
         <button className="btn ghost sm" title="Se déconnecter" style={{ padding: "5px" }} onClick={() => signOut()}><I.Logout size={14}/></button>
       </div>
     </aside>
-  )
-}
-
-/** Dashboard top bar with the ⌘K search trigger and an optional inbox. */
-export function Topbar({ inbox }) {
-  return (
-    <div className="topbar">
-      <div className="crumbs"><strong>Mizo</strong> &nbsp;/&nbsp; Tableau de bord</div>
-      <div className="topbar-right">
-        {inbox}
-      </div>
-    </div>
   )
 }
 
