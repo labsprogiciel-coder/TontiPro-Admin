@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Authenticated, AuthLoading, Unauthenticated, useQuery } from 'convex/react'
 import { useAuthActions } from '@convex-dev/auth/react'
 import { api } from '../convex/_generated/api'
@@ -14,6 +14,7 @@ import ProductsPage from './pages/ProductsPage'
 import ReconciliationPage from './pages/ReconciliationPage'
 import { setSentryUser } from './sentry'
 import { canOpenPage, hasDashboardAccess, landingPage } from './access'
+import { NavContext } from './nav'
 
 const PAGES = {
   dashboard:      DashboardPage,
@@ -77,6 +78,13 @@ const PAGE_TITLES = {
 
 function Shell({ can }) {
   const [active, setActive] = useState(() => landingPage(can))
+  // What the page should show first (from the header search); a new one remounts the page
+  const [intent, setIntent] = useState(null)
+  const go = useCallback((page, next = null) => {
+    setIntent(next ? { ...next, n: Date.now() } : null)
+    setActive(page)
+  }, [])
+  const nav = useMemo(() => ({ go, can }), [go, can])
   const Page = canOpenPage(active, can) ? (PAGES[active] ?? AccessDenied) : AccessDenied
 
   // Each page has its own title, read out when the page changes
@@ -87,10 +95,12 @@ function Shell({ can }) {
   return (
     <div className="app">
       <a className="skip-link" href="#main">Aller au contenu</a>
-      <Sidebar active={active} setActive={setActive} />
-      <main className="main" id="main" tabIndex={-1}>
-        <Page go={setActive} />
-      </main>
+      <NavContext.Provider value={nav}>
+        <Sidebar active={active} setActive={(p) => go(p)} />
+        <main className="main" id="main" tabIndex={-1}>
+          <Page key={active + (intent?.n ?? "")} go={go} intent={intent} />
+        </main>
+      </NavContext.Provider>
     </div>
   )
 }

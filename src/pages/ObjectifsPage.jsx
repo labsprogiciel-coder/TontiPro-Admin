@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from 'convex/react'
 import { api } from '../../convex/_generated/api'
 import { I } from '../icons'
-import { downloadCsv, errorMessage, fmt, initials, SortHead, keyActivate, KPI, PageHeader, PageSkeleton, SearchInput } from '../components'
+import { downloadCsv, errorMessage, fmt, initials, SortHead, keyActivate, PageHeader, PageSkeleton, TableHead } from '../components'
 import { Pager, usePaged } from '../components/Pager'
 import { useDialog } from '../components/useDialog'
 import { confirmDialog } from '../components/ConfirmDialog'
@@ -151,65 +151,48 @@ function GoalEditor({ goal, candidates, onClose }) {
   )
 }
 
-/** Highlighted goal with remaining amount and months to completion. */
-function SpotlightCard({ o, onOpen }) {
-  if (!o) return null
-  const reste = Math.max(0, o.target - o.current)
-  const monthsNeeded = o.monthly > 0 ? Math.ceil(reste / o.monthly) : "—"
+const SEG_LABEL = { tous: "tous statuts", encours: "en cours", atteints: "atteints", enretard: "en retard", enpause: "en pause" }
+
+/** Saved vs targeted over all goals, split by status, with the status filter. */
+function ProgressCard({ goals, seg, setSeg, counts }) {
+  const aimed = goals.reduce((s, o) => s + o.target, 0)
+  const part = (pred) => goals.filter(pred).reduce((s, o) => s + Math.max(0, Math.min(o.current, o.target)), 0)
+  const ahead = part(o => o.status === "atteint" || o.status === "enavance")
+  const late = part(o => o.status === "enretard")
+  const onTime = part(o => !["atteint", "enavance", "enretard"].includes(o.status))
+  const saved = ahead + late + onTime
+  const pct = (v) => aimed ? v / aimed * 100 : 0
+  const parts = [
+    ["Atteints et en avance", ahead, "var(--ink-strong)"],
+    ["Dans les temps", onTime, "#6c6b65"],
+    ["En retard", late, "var(--brand)"],
+  ]
   return (
-    <div className="card spotlight">
-      <div className="card-head">
-        <div>
-          <div className="card-title">Le plus proche du palier</div>
-          <div className="card-sub">Objectif client à mettre en avant cette semaine</div>
-        </div>
-        <button className="card-action" style={{ border: 0, background: "none", cursor: "pointer" }} onClick={onOpen}>
-          Voir l'objectif <I.Arrow size={12}/>
-        </button>
+    <section className="card obj-progress" aria-labelledby="obj-progress">
+      <h2 id="obj-progress" className="obj-h">Progression globale</h2>
+      <div className="db-big"><b>{Math.round(pct(saved))} %</b><span>{fmt(saved)} / {fmt(aimed)} FCFA</span></div>
+      <div className="obj-stack" role="img" aria-label={parts.map(([l, v]) => `${l} : ${fmt(v)} FCFA`).join(", ") + `, reste ${fmt(aimed - saved)} FCFA`}>
+        {parts.map(([l, v, c]) => v > 0 && <i key={l} style={{ width: `${pct(v)}%`, background: c }} />)}
+        <i style={{ flex: 1, background: "var(--canvas)" }} />
       </div>
-      <div className="spotlight-body">
-        <div className="spotlight-head">
-          <div className="avatar lg">{initials(o.client)}</div>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontWeight: 600, fontSize: 16, letterSpacing: "-0.015em" }}>{o.client}</div>
-            <div className="cell-sub">{[o.category ?? NO_CATEGORY, o.product, o.agent].filter(Boolean).join(" · ")}</div>
-          </div>
-          <span className="status-chip" data-status={o.status}>
-            <span className="status-chip-dot" style={{ background: statusOf(o).dot }}/>
-            {statusOf(o).label}
-          </span>
-        </div>
-
-        <div className="spotlight-prog">
-          <div className="spotlight-amount">
-            <span className="big">{fmt(o.current)}</span>
-            <span className="cell-sub" style={{ fontSize: 12.5, marginLeft: 6 }}>/ {fmt(o.target)} FCFA</span>
-          </div>
-          <div className="goal-bar" style={{ height: 8, marginTop: 12 }}>
-            <div className="goal-fill" style={{ width: Math.min(100, o.pct) + "%" }}/>
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6, fontSize: 12, color: "var(--ink-3)" }}>
-            <span><strong style={{ color: "var(--ink)" }}>{o.pct}%</strong> atteint</span>
-            <span>Reste {fmt(reste)} FCFA</span>
-          </div>
-        </div>
-
-        <div className="spotlight-stats">
-          <div>
-            <div className="cell-sub">Cadence actuelle</div>
-            <div className="ssv">{fmt(o.monthly)} <span className="u">/mois</span></div>
-          </div>
-          <div>
-            <div className="cell-sub">Mois restants</div>
-            <div className="ssv">{monthsNeeded} <span className="u">mois</span></div>
-          </div>
-          <div>
-            <div className="cell-sub">Échéance</div>
-            <div className="ssv" style={{ fontSize: 14 }}>{o.deadline ? fmtDate(o.deadline) : "—"}</div>
-          </div>
-        </div>
+      <div className="obj-leg" aria-hidden="true">
+        {parts.map(([l, , c]) => <span key={l}><i style={{ background: c }} />{l}</span>)}
+        <span><i style={{ background: "var(--canvas)", boxShadow: "inset 0 0 0 1px var(--line)" }} />Reste à épargner</span>
       </div>
-    </div>
+      <div className="seg-tabs" role="group" aria-label="Filtrer par statut">
+        {[
+          { k: "tous",     label: "Tous",      n: counts.tous },
+          { k: "encours",  label: "En cours",  n: counts.encours },
+          { k: "enretard", label: "En retard", n: counts.enretard },
+          { k: "atteints", label: "Atteints",  n: counts.atteints },
+          { k: "enpause",  label: "En pause",  n: counts.enpause },
+        ].map(t => (
+          <button key={t.k} aria-pressed={seg === t.k} className={"seg-tab " + (seg === t.k ? "on" : "")} onClick={() => setSeg(t.k)}>
+            {t.label}<span className="seg-count">{t.n}</span>
+          </button>
+        ))}
+      </div>
+    </section>
   )
 }
 
@@ -218,12 +201,7 @@ function CategoriesCard({ cats }) {
   const total = cats.reduce((s, c) => s + c.count, 0)
   return (
     <div className="card">
-      <div className="card-head">
-        <div>
-          <div className="card-title">Répartition par motif</div>
-          <div className="card-sub">{total} objectif{total > 1 ? "s" : ""} dans l'agence</div>
-        </div>
-      </div>
+      <div className="tc-head"><h2>Par motif</h2><span className="tc-sub">{total} objectif{total > 1 ? "s" : ""}</span></div>
       {total === 0 && <div className="cell-sub" style={{ padding: "8px 16px 16px" }}>Aucun objectif pour l'instant.</div>}
       <div style={{ padding: "4px 16px 8px" }}>
         <div className="cat-bar">
@@ -251,7 +229,6 @@ export default function ObjectifsPage() {
   const data = useQuery(api.portfolio.listGoals)
   const me = useQuery(api.users.me)
   const canEdit = !!me?.can?.managePortfolio
-  const [q, setQ] = useState("")
   const [seg, setSeg] = useState("tous")
   const [cat, setCat] = useState("toutes")
   const [agent, setAgent] = useState("tous")
@@ -264,7 +241,6 @@ export default function ObjectifsPage() {
   const cats   = useMemo(() => ["toutes", ...new Set(goals.map(o => o.category ?? NO_CATEGORY))], [goals])
 
   const filtered = useMemo(() => {
-    const needle = q.trim().toLowerCase()
     const r = goals.filter(o => {
       if (seg === "encours"  && (o.status === "atteint" || o.status === "enpause")) return false
       if (seg === "atteints" && o.status !== "atteint")  return false
@@ -272,7 +248,6 @@ export default function ObjectifsPage() {
       if (seg === "enpause"  && o.status !== "enpause")  return false
       if (cat !== "toutes"   && (o.category ?? NO_CATEGORY) !== cat) return false
       if (agent !== "tous"   && o.agent !== agent)       return false
-      if (needle && !o.client.toLowerCase().includes(needle) && !(o.category ?? "").toLowerCase().includes(needle)) return false
       return true
     })
     // No deadline sorts last either way
@@ -283,7 +258,7 @@ export default function ObjectifsPage() {
       return sortDir === "asc" ? cmp : -cmp
     })
     return r
-  }, [goals, q, seg, cat, agent, sortBy, sortDir])
+  }, [goals, seg, cat, agent, sortBy, sortDir])
   const paged = usePaged(filtered)
 
   const counts = {
@@ -306,24 +281,9 @@ export default function ObjectifsPage() {
     return [...m.values()].sort((a, b) => b.count - a.count)
   }, [goals])
 
-  const kpis = useMemo(() => {
-    const open = goals.filter(o => o.status !== "atteint")
-    const now = Date.now()
-    const avg = open.length ? Math.round(open.reduce((s, o) => s + Math.min(100, o.pct), 0) / open.length) : 0
-    return [
-      { label: "Objectifs en cours",   value: String(open.length), unit: "", note: `${goals.length} clients avec un objectif`, icon: "users" },
-      { label: "Épargne vers objectifs", value: fmt(open.reduce((s, o) => s + Math.max(0, o.current), 0)), unit: "FCFA",
-        note: `sur ${fmt(open.reduce((s, o) => s + o.target, 0))} FCFA visés`, icon: "wallet" },
-      { label: "Atteints (12 mois)",   value: String(goals.filter(o => o.reachedAt && o.reachedAt >= now - YEAR).length), unit: "", note: "objectifs franchis", icon: "coin" },
-      { label: "Progression moyenne",  value: String(avg), unit: "%", note: "objectifs en cours", icon: "receipt" },
-    ]
-  }, [goals])
+  const saved = goals.reduce((s, o) => s + Math.max(0, Math.min(o.current, o.target)), 0)
+  const aimed = goals.reduce((s, o) => s + o.target, 0)
 
-  const spotlight = useMemo(() =>
-    goals
-      .filter(o => o.status !== "atteint" && o.status !== "enpause")
-      .sort((a, b) => b.pct - a.pct)[0]
-  , [goals])
 
   const toggleSort = (col) => {
     if (sortBy === col) setSortDir(d => d === "asc" ? "desc" : "asc")
@@ -349,60 +309,30 @@ export default function ObjectifsPage() {
 
   return (
     <div className="objectifs-page">
-      <PageHeader
-        crumbs={["Objectifs"]}
-        title="Objectifs d'épargne"
-      >
-      </PageHeader>
-
-      <section className="kpi-row">
-        {kpis.map(k => <KPI key={k.label} k={k}/>)}
-      </section>
-
-      <section className="row obj-row" style={{ marginBottom: 14 }}>
-        {spotlight
-          ? <SpotlightCard o={spotlight} onOpen={() => canEdit && setEditor({ goal: spotlight })} />
-          : <div className="card" style={{ padding: 24, color: "var(--ink-3)", fontSize: 13 }}>Aucun objectif en cours à mettre en avant.</div>}
-        <CategoriesCard cats={categories} />
-      </section>
-      <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginBottom: 12 }}>
-        <SearchInput placeholder="Client ou motif…" value={q} onChange={e => setQ(e.target.value)} />
+      <PageHeader crumbs={["Objectifs"]} title="Objectifs d'épargne"
+        sub={`${goals.length} objectif${goals.length > 1 ? "s" : ""} · ${fmt(saved)} FCFA épargnés sur ${fmt(aimed)} visés`}>
         <button className="btn" onClick={exportCsv} disabled={filtered.length === 0}><I.Export size={14}/>Exporter</button>
         {canEdit && (
-          <button className="btn brand" onClick={() => setEditor({ goal: null })}>
+          <button className="btn primary" onClick={() => setEditor({ goal: null })}>
             <I.Plus size={14} stroke="white"/>Nouvel objectif
           </button>
         )}
-      </div>
+      </PageHeader>
+
+      <section className="row obj-row" style={{ marginBottom: 16 }}>
+        <ProgressCard goals={goals} seg={seg} setSeg={setSeg} counts={counts} />
+        <CategoriesCard cats={categories} />
+      </section>
+
       <div className="card" style={{ marginBottom: 14 }}>
-        <div className="filter-bar">
-          <div className="seg-tabs">
-            {[
-              { k: "tous",     label: "Tous",       n: counts.tous },
-              { k: "encours",  label: "En cours",   n: counts.encours },
-              { k: "atteints", label: "Atteints",   n: counts.atteints },
-              { k: "enretard", label: "En retard",  n: counts.enretard },
-              { k: "enpause",  label: "En pause",   n: counts.enpause },
-            ].map(t => (
-              <button key={t.k} aria-pressed={seg === t.k} className={"seg-tab " + (seg === t.k ? "on" : "")} onClick={() => setSeg(t.k)}>
-                {t.label}<span className="seg-count">{t.n}</span>
-              </button>
-            ))}
-          </div>
-          <div className="filter-spacer"/>
-          <label className="filter-group">
-            <span className="filter-label">Motif</span>
-            <select className="filter-select" value={cat} onChange={e => setCat(e.target.value)}>
-              {cats.map(a => <option key={a} value={a}>{a === "toutes" ? "Tous" : a}</option>)}
-            </select>
-          </label>
-          <label className="filter-group">
-            <span className="filter-label">Agent</span>
-            <select className="filter-select" value={agent} onChange={e => setAgent(e.target.value)}>
-              {agents.map(a => <option key={a} value={a}>{a === "tous" ? "Tous les agents" : a}</option>)}
-            </select>
-          </label>
-        </div>
+        <TableHead title={`${filtered.length} objectif${filtered.length > 1 ? "s" : ""}`} sub={SEG_LABEL[seg]}>
+          <select className="filter-select" value={cat} onChange={e => setCat(e.target.value)} aria-label="Motif">
+            {cats.map(a => <option key={a} value={a}>{a === "toutes" ? "Motif : tous" : a}</option>)}
+          </select>
+          <select className="filter-select" value={agent} onChange={e => setAgent(e.target.value)} aria-label="Agent">
+            {agents.map(a => <option key={a} value={a}>{a === "tous" ? "Agent : tous" : a}</option>)}
+          </select>
+        </TableHead>
 
         <div className="table-wrap">
           <table className="data-table obj-table">

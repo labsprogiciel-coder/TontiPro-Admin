@@ -6,6 +6,7 @@ import { I } from './icons'
 import { MizoMark, MizoWordmark } from './components/Brand'
 import { canOpenPage } from './access'
 import Novu from './components/Inbox'
+import GlobalSearch from './components/GlobalSearch'
 
 /** Format a number with French thousands separators. */
 export function fmt(n) {
@@ -249,11 +250,44 @@ export function PageSkeleton({ kpis = 4, rows = 8 }) {
 }
 
 /** Search field with icon, controlled by `value` / `onChange`. */
-export function SearchInput({ placeholder, value, onChange, width = 240 }) {
+export function SearchInput({ placeholder, value, onChange, width = 230, label }) {
   return (
     <div className="search" style={{ width }}>
       <I.Search />
-      <input placeholder={placeholder} value={value} onChange={onChange} />
+      <input placeholder={placeholder} value={value} onChange={onChange} aria-label={label ?? placeholder} />
+    </div>
+  )
+}
+
+/**
+ * Summary cards above a list. With `onChange`, each card is a toggle that
+ * filters the list (the card whose `k` equals `value` is pressed).
+ * items: { k, label, value, unit?, note?, dot? }
+ */
+export function FilterCards({ items, value, onChange, label = "Filtrer la liste" }) {
+  const body = (f) => (<>
+    <span className="fc-l">{f.dot && <span className="fc-dot" style={{ background: f.dot }} aria-hidden="true" />}{f.label}</span>
+    <span className="fc-v">{f.value}{f.unit && <small>{f.unit}</small>}</span>
+    {f.note && <span className="fc-n">{f.note}</span>}
+  </>)
+  return (
+    <div className="fcards" role={onChange ? "group" : undefined} aria-label={onChange ? label : undefined}
+      style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
+      {items.map(f => onChange
+        ? <button key={f.k} type="button" className="fc" aria-pressed={value === f.k} onClick={() => onChange(f.k)}>{body(f)}</button>
+        : <div key={f.k} className="fc" style={{ cursor: "default" }}>{body(f)}</div>)}
+    </div>
+  )
+}
+
+/** Head row of a list card: title and count on the left, search and filters (children) on the right. */
+export function TableHead({ title, sub, children }) {
+  return (
+    <div className="tc-head">
+      <h2>{title}</h2>
+      {sub && <span className="tc-sub">{sub}</span>}
+      <div className="filter-spacer" />
+      {children}
     </div>
   )
 }
@@ -281,7 +315,7 @@ export function PageHeader({ crumbs = [], title, sub, children }) {
             </span>
           ))}
         </nav>
-        <div className="app-header-right"><Novu /></div>
+        <div className="app-header-right"><GlobalSearch /><Novu /></div>
       </header>
       {(title || children) && (
         <div className="page-top">

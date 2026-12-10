@@ -6,15 +6,16 @@ import { I } from '../icons'
 const DAY = 86_400_000
 const dayFmt = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long" })
 const timeFmt = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit" })
+const kFmt = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 })
+const mFmt = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const mTrim = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 })
 const monthFmt = new Intl.DateTimeFormat("fr-FR", { month: "long", timeZone: "UTC" })
 
 /** Thousands of FCFA in a short form: "740 k", "1,16 M". */
 function fK(k, trim = false) {
-  if (Math.abs(k) < 1000) return `${fmt(k)} k`
-  const m = (k / 1000).toFixed(2)
-  return (trim ? String(+m) : m).replace(".", ",") + " M"
+  if (Math.abs(k) < 1000) return `${kFmt.format(k)} k`
+  return (trim ? mTrim : mFmt).format(k / 1000) + " M"
 }
-
 /** Signed amount with a typographic minus. */
 const signed = (n) => (n < 0 ? "−" : "+") + fmt(Math.abs(n))
 
@@ -233,7 +234,8 @@ function longestGap(heatmap, days) {
   for (const a of heatmap.agents) {
     let start = -1
     for (let i = 0; i <= 28; i++) {
-      const idle = i < 28 && (a.days[i] === 0 || (days[i].getUTCDay() === 0 && start >= 0))
+      // Any collection ends a run, Sundays included; idle Sundays just don't count
+      const idle = i < 28 && a.days[i] === 0
       if (idle && start < 0 && days[i].getUTCDay() !== 0) start = i
       if (!idle && start >= 0) {
         const len = days.slice(start, i).filter(d => d.getUTCDay() !== 0).length

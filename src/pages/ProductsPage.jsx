@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react'
 import { useMutation, useQuery } from 'convex/react'
 import { api } from '../../convex/_generated/api'
 import { I } from '../icons'
-import { downloadCsv, errorMessage, fmt, KPI, PageHeader, PageSkeleton, SearchInput } from '../components'
+import { downloadCsv, errorMessage, fmt, PageHeader, PageSkeleton, SearchInput, FilterCards, TableHead } from '../components'
 import { Pager, usePaged } from '../components/Pager'
 import { useDialog } from '../components/useDialog'
 
@@ -111,21 +111,16 @@ export default function ProductsPage() {
 
   return (
     <div className="products-page">
-      <PageHeader crumbs={["Produits"]} title="Catalogue de produits">
-
-      </PageHeader>
-      <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginBottom: 12 }}>
-        <SearchInput placeholder="Nom ou code…" value={q} onChange={e => setQ(e.target.value)} />
+      <PageHeader crumbs={["Produits"]} title="Catalogue de produits"
+        sub={`${products.length} produit${products.length > 1 ? "s" : ""} · ${fmt(products.reduce((s, p) => s + p.encours, 0))} FCFA d'encours · ${totalClients} client${totalClients > 1 ? "s" : ""} équipé${totalClients > 1 ? "s" : ""}`}>
         <button className="btn" onClick={exportCsv} disabled={filtered.length === 0}><I.Export size={14}/>Exporter</button>
         {canEdit && (
-          <button className="btn brand" onClick={() => setEditor({ mode: "create", product: blankProduct(me?.branchId) })}>
+          <button className="btn primary" onClick={() => setEditor({ mode: "create", product: blankProduct(me?.branchId) })}>
             <I.Plus size={14} stroke="white"/>Nouveau produit
           </button>
         )}
-      </div>
-      <section className="kpi-row">
-        {kpis.map(k => <KPI key={k.label} k={k}/>)}
-      </section>
+      </PageHeader>
+      <FilterCards items={kpis.map(k => ({ k: k.label, label: k.label, value: k.value, unit: k.unit, note: k.note }))} />
 
       <section className="family-band">
         {PRODUCT_FAMILIES.map(f => {
@@ -151,8 +146,8 @@ export default function ProductsPage() {
       
       
       <div className="card" style={{ marginBottom: 14 }}>
-        <div className="filter-bar">
-          <div className="seg-tabs">
+        <TableHead title="Produits">
+          <div className="seg-tabs" role="group" aria-label="Filtrer par statut">
             {[
               { k: "tous",      label: "Tous",      n: counts.tous },
               { k: "actif",     label: "Actifs",    n: counts.actif },
@@ -164,19 +159,16 @@ export default function ProductsPage() {
               </button>
             ))}
           </div>
-          <div className="filter-spacer"/>
-          <label className="filter-group">
-            <span className="filter-label">Famille</span>
-            <select className="filter-select" value={fam} onChange={e => setFam(e.target.value)}>
-              <option value="toutes">Toutes</option>
-              {PRODUCT_FAMILIES.map(f => <option key={f.k} value={f.k}>{f.label}</option>)}
-            </select>
-          </label>
+          <SearchInput placeholder="Nom ou code…" value={q} onChange={e => setQ(e.target.value)} width={200} />
+          <select className="filter-select" value={fam} onChange={e => setFam(e.target.value)} aria-label="Famille">
+            <option value="toutes">Famille : toutes</option>
+            {PRODUCT_FAMILIES.map(f => <option key={f.k} value={f.k}>{f.label}</option>)}
+          </select>
           <div className="seg">
             <button aria-pressed={view === "cards"} className={view === "cards" ? "on" : ""} onClick={() => setView("cards")}>Cartes</button>
             <button aria-pressed={view === "table"} className={view === "table" ? "on" : ""} onClick={() => setView("table")}>Tableau</button>
           </div>
-        </div>
+        </TableHead>
 
         {view === "cards" ? (
           <div className="prod-grid">
