@@ -7,7 +7,6 @@ import { Pager, usePaged } from '../components/Pager'
 import IdDocument from '../components/IdDocument'
 import ClientProfile from '../components/ClientProfile'
 import { ImportButton } from '../components/ImportDialog'
-import Novu from '../components/Inbox'
 import { useDialog } from '../components/useDialog'
 
 /**
@@ -212,7 +211,6 @@ export default function ClientsPage() {
         title="Clients"
       >
         <ImportButton kind="customers" />
-        <Novu />
       </PageHeader>
 
       {rows === undefined ? <KpiSkeleton /> : (

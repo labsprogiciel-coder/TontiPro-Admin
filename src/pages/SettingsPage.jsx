@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { I } from '../icons'
 import { MizoMark } from '../components/Brand'
 import { PageHeader } from '../components'
-import Novu from '../components/Inbox'
 import PermissionsMatrix from '../components/PermissionsMatrix'
 
 
@@ -78,7 +77,6 @@ export default function SettingsPage() {
           </>
         ) : (
           <>
-          <Novu />
           </>
         )}
       </PageHeader>

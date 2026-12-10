@@ -89,7 +89,7 @@ function Shell({ can }) {
       <a className="skip-link" href="#main">Aller au contenu</a>
       <Sidebar active={active} setActive={setActive} />
       <main className="main" id="main" tabIndex={-1}>
-        <Page />
+        <Page go={setActive} />
       </main>
     </div>
   )

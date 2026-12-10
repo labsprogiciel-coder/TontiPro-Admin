@@ -4,7 +4,6 @@ import { api } from '../../convex/_generated/api'
 import { I } from '../icons'
 import { errorMessage, fmt, fmtDuration, initials, mapUrl, relTime, KpiSkeleton, TableSkeleton, PageHeader, SearchInput } from '../components'
 import { Pager, usePaged } from '../components/Pager'
-import Novu from '../components/Inbox'
 import { NewStaffDrawer, StaffDrawer } from '../components/StaffDrawers'
 import { ImportButton } from '../components/ImportDialog'
 import { DropdownMenu } from '../components/Menu'
@@ -302,12 +301,11 @@ export default function AgentsPage() {
   return (
     <div className="agents-page">
       <PageHeader
-        crumbs={["Admin", "Agents & TPE"]}
+        crumbs={["Agents et terminaux"]}
         title="Agents & terminaux"
       >
         {/* IT admins can't open Clients or Transactions: their way in */}
         {!can.audit && <ImportButton />}
-        <Novu />
       </PageHeader>
       <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginBottom: 12 }}>
         <SearchInput placeholder="Nom, téléphone, TPE…" value={q} onChange={e => setQ(e.target.value)} />
