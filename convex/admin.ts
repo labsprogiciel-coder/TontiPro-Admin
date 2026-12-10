@@ -414,6 +414,37 @@ export const customerHistory = query({
   },
 });
 
+/**
+ * Deposit days for the client panel's "Régularité" calendar: the total
+ * deposited per UTC day over the last 12 weeks (completed deposits only),
+ * plus the client's first completed deposit.
+ */
+export const customerActivity = query({
+  args: { customerId: v.id("customers") },
+  handler: async (ctx, args) => {
+    const branchId = await requireAuditor(ctx);
+    const customer = await ctx.db.get(args.customerId);
+    if (!customer || customer.branchId !== branchId) throw new ConvexError("FORBIDDEN");
+    const deposits = (
+      await ctx.db
+        .query("transactions")
+        .withIndex("by_branch", (q) => q.eq("branchId", branchId))
+        .filter((q) => q.and(q.eq(q.field("customerId"), args.customerId), q.eq(q.field("status"), "completed")))
+        .collect()
+    ).filter((t) => !isWithdrawal(t));
+    const since = startOfDay(Date.now()) - 83 * 86_400_000;
+    const days: Record<string, number> = {};
+    let first: { timestamp: number; amount: number } | null = null;
+    for (const t of deposits) {
+      if (!first || t.timestamp < first.timestamp) first = { timestamp: t.timestamp, amount: t.amount };
+      if (t.timestamp < since) continue;
+      const day = new Date(t.timestamp).toISOString().slice(0, 10);
+      days[day] = (days[day] ?? 0) + t.amount;
+    }
+    return { days, firstDeposit: first };
+  },
+});
+
 /** The branch's movements, optionally only those since `since`. */
 export const listMovements = query({
   args: { since: v.optional(v.number()) },

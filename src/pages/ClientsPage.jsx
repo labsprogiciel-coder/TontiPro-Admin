@@ -5,7 +5,8 @@ import { I } from '../icons'
 import { downloadCsv, errorMessage, fmt, fmtDateTime, fmtPhone, initials, SortHead, pressable, relTime, KpiSkeleton, TableSkeleton, PageHeader, SearchInput, FilterCards, TableHead } from '../components'
 import { Pager, usePaged } from '../components/Pager'
 import IdDocument from '../components/IdDocument'
-import ClientProfile from '../components/ClientProfile'
+import { ACTIVITY, GENDER, MARITAL } from '../components/ClientProfile'
+import { useNav } from '../nav'
 import { EditClientDialog, NewClientDialog } from '../components/ClientForms'
 import { ImportButton } from '../components/ImportDialog'
 import { useDialog } from '../components/useDialog'
@@ -57,119 +58,204 @@ const ClientStatus = ({ status }) => {
   return <span className={"tag " + s.cls}>{s.label}</span>
 }
 
-/** Onboarding steps for the drawer's "Suivi" list, done or still open. */
-function followUp(client, images) {
+const DAY = 86_400_000
+const MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
+const shortDate = (ts) => new Date(ts).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })
+
+/**
+ * Onboarding steps for the drawer's "Suivi" list: label, done (true/false,
+ * null while loading) and a detail line when known.
+ */
+function followUp(client, images, activity) {
+  const first = activity?.firstDeposit
   return [
-    ["Numéro de pièce renseigné", !!client.idNumber],
-    ["Photos de la pièce (recto et verso)", images ? !!(images.front && images.back) : null],
-    ["Identité vérifiée par un superviseur", client.status === "actif"],
-    ["Produit attribué", !!client.productId],
-    ["Premier dépôt", client.txCount > 0],
+    ["Numéro de pièce renseigné", !!client.idNumber, client.idNumber || "À saisir dans Modifier"],
+    ["Photos de la pièce", images ? !!(images.front && images.back) : null,
+      images ? (images.front && images.back ? "Recto et verso" : images.front ? "Verso manquant" : "Recto et verso manquants") : ""],
+    ["Identité vérifiée", client.status === "actif", client.status === "actif" ? "Par un superviseur" : "En attente d'un superviseur"],
+    ["Produit attribué", !!client.productId, client.productId ? "" : "Depuis Modifier ou Changer de produit"],
+    ["Premier dépôt", client.txCount > 0, first ? `${fmt(first.amount)} FCFA · ${shortDate(first.timestamp)}` : client.txCount > 0 ? "" : "À la première visite de l'agent"],
   ]
 }
 
 /**
- * Client detail drawer: who the client is with the actions on the same line
- * (call, edit, close), the balance in large figures and three small ones, the
- * properties and ID photos, the onboarding follow-up, the profile, then the
- * recent movements. Deposits and withdrawals are recorded on the TPE.
+ * 12 weeks of deposits, Monday to Sunday, in the dashboard heatmap's shades.
+ * Days without a deposit stay grey; today is outlined.
+ */
+function Regularity({ days }) {
+  const today = new Date(); today.setUTCHours(0, 0, 0, 0)
+  const weekday = (today.getUTCDay() + 6) % 7
+  const start = today.getTime() - (weekday + 7 * 11) * DAY
+  const values = Object.values(days)
+  const max = Math.max(1, ...values)
+  const level = (v) => !v ? "" : v <= max * 0.25 ? "l1" : v <= max * 0.5 ? "l2" : v <= max * 0.8 ? "l3" : "l4"
+  const weeks = Array.from({ length: 12 }, (_, w) => Array.from({ length: 7 }, (_, d) => {
+    const t = start + (w * 7 + d) * DAY
+    const key = new Date(t).toISOString().slice(0, 10)
+    return { t, key, v: days[key] ?? 0, future: t > today.getTime(), today: t === today.getTime() }
+  }))
+  const active = weeks.flat().filter((c) => !c.future && c.v > 0).length
+  const elapsed = weeks.flat().filter((c) => !c.future).length
+  const perWeek = (active / elapsed) * 7
+  const lastGap = (() => {
+    // Last weekday (Mon–Sat) without a deposit, if the client deposits at all
+    if (!active) return null
+    for (const c of weeks.flat().filter((c) => !c.future && !c.today).reverse()) {
+      if (new Date(c.t).getUTCDay() !== 0 && !c.v) return c.t
+    }
+    return null
+  })()
+  return (
+    <section className="drawer-section" aria-labelledby="cd-reg">
+      <div className="cd-sec"><span id="cd-reg">Régularité</span>
+        <small>{active ? `${perWeek.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} jour${perWeek >= 2 ? "s" : ""} de dépôt par semaine` : "aucun dépôt sur 12 semaines"}</small>
+      </div>
+      <div className="cd-reg" role="img" aria-label={`${active} jours avec dépôt sur les 12 dernières semaines`}>
+        <div className="cd-regd" aria-hidden="true"><span>L</span><span/><span>M</span><span/><span>V</span><span/><span>D</span></div>
+        <div className="cd-regw">
+          {weeks.map((w, i) => (
+            <div key={i}>{w.map((c) => (
+              <i key={c.key} className={(c.future ? "fu" : level(c.v)) + (c.today ? " td" : "")}
+                title={c.future ? undefined : `${shortDate(c.t)} · ${c.v ? fmt(c.v) + " FCFA" : "aucun dépôt"}`}/>
+            ))}</div>
+          ))}
+        </div>
+      </div>
+      <div className="cd-regm" aria-hidden="true"><span/>{weeks.map((w, i) => {
+        const d = new Date(w[0].t)
+        return <span key={i}>{i === 0 || d.getUTCDate() <= 7 ? MONTHS[d.getUTCMonth()] : ""}</span>
+      })}</div>
+      <div className="cd-leg">
+        <span>{lastGap ? `Dernière absence : ${shortDate(lastGap)}` : active ? "Aucune absence en semaine" : ""}</span>
+        Moins<i/><i className="l1"/><i className="l2"/><i className="l3"/><i className="l4"/>Plus
+      </div>
+    </section>
+  )
+}
+
+/**
+ * Client detail drawer, as in the design: photo or initials with name and
+ * phone, actions on the same line (call, edit, change product, close), the
+ * balance in large figures with status and product, three small figures, the
+ * properties, the place, the ID photos, the deposit calendar, the onboarding
+ * follow-up and the latest movements. Deposits and withdrawals are recorded
+ * on the TPE.
  */
 function ClientDrawer({ client, onClose, onEdit }) {
   const me = useQuery(api.users.me)
+  const { go } = useNav()
   const history = useQuery(api.admin.customerHistory, client ? { customerId: client.id } : "skip")
   const images = useQuery(api.customers.idImages, client ? { customerId: client.id } : "skip")
+  const activity = useQuery(api.admin.customerActivity, client ? { customerId: client.id } : "skip")
+  const catalogue = useQuery(api.portfolio.listProducts)
+  const [productOpen, setProductOpen] = useState(false)
   const ref = useDialog(onClose, !!client)
   if (!client) return null
-  const since = new Date(client.joined).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })
-  const steps = followUp(client, images)
-  const open = steps.filter(([, ok]) => ok === false).length
-  const usual = client.profile?.commitmentAmount
+  const p = client.profile ?? {}
+  const steps = followUp(client, images, activity)
+  const done = steps.filter(([, ok]) => ok).length
+  const product = catalogue?.products.find(x => x.id === client.productId)
+  const activityText = [p.activityType && ACTIVITY[p.activityType], p.activity].filter(Boolean).join(" · ")
+  const age = p.birthYear ? new Date().getFullYear() - p.birthYear : null
   return (
     <>
       <div className="drawer-scrim" onClick={onClose}/>
       <aside className="drawer cd" role="dialog" aria-modal="true" aria-label={`Client ${client.name}`} ref={ref} tabIndex={-1}>
         <div className="drawer-head">
-          <div className="avatar lg">{initials(client.name)}</div>
+          <div className="avatar cd-av">{initials(client.name)}</div>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div className="cd-name">{client.name}</div>
-            <div className="cell-sub" style={{ fontVariantNumeric: "tabular-nums" }}>{fmtPhone(client.phone)}</div>
+            <div className="cd-phone">{fmtPhone(client.phone)}</div>
           </div>
           <div className="cd-acts">
             {client.phone && (
-              <a className="ib pri" href={`tel:${client.phone}`} title={`Appeler ${fmtPhone(client.phone)}`} aria-label="Appeler">
-                <I.Phone size={16}/>
-              </a>
+              <a className="ib pri" href={`tel:${client.phone}`} title="Appeler" aria-label={`Appeler ${fmtPhone(client.phone)}`}><I.Phone size={16}/></a>
             )}
             {me?.can?.editCustomers && (
               <button className="ib" onClick={() => onEdit(client)} title="Modifier" aria-label="Modifier le client"><I.Edit size={16}/></button>
             )}
+            {me?.can?.managePortfolio && (
+              <button className="ib" onClick={() => setProductOpen(o => !o)} title="Changer de produit" aria-label="Changer de produit" aria-expanded={productOpen}><I.Sync size={16}/></button>
+            )}
             <i className="vr" aria-hidden="true"/>
-            <button className="ib ghost" onClick={onClose} aria-label="Fermer">✕</button>
+            <button className="ib ghost" onClick={onClose} aria-label="Fermer"><I.X size={16}/></button>
           </div>
         </div>
 
         <div className="drawer-body">
           <div>
-            <div className="cd-bal">{fmt(client.balance)}<span className="u">FCFA</span></div>
-            <div className="cell-sub" style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 4 }}>
-              <ClientStatus status={client.status} /> client depuis le {since}
+            <div className="cd-bal"><b>{fmt(client.balance)}</b><span>FCFA</span></div>
+            <div className="cd-tags">
+              <ClientStatus status={client.status} />
+              {product && <span className="tag n">{product.name}</span>}
             </div>
-          </div>
-          <div className="stat-grid cols-3">
-            <div className="stat"><div className="cell-sub">Dépôts ce mois</div><div className="stat-v">{fmt(client.monthlyAvg)}</div></div>
-            <div className="stat"><div className="cell-sub">Mouvements</div><div className="stat-v">{client.txCount}</div></div>
-            <div className="stat"><div className="cell-sub">Dépôt habituel</div><div className="stat-v">{usual ? fmt(usual) : "—"}</div></div>
+            {productOpen && <div className="cd-product"><ProductField client={client} /></div>}
           </div>
 
-          <dl className="field-grid">
-            <div><dt>Agent référent</dt><dd>{client.agent}</dd></div>
-            <div><dt>Dernier mouvement</dt><dd>{client.lastTx ? relTime(client.lastTx) : <span className="cell-sub">Aucun</span>}</dd></div>
-            <div><dt>Pièce d'identité</dt><dd className={client.idNumber ? "mono" : undefined}>{client.idNumber || <span className="cell-sub">Non renseignée</span>}</dd></div>
-            <div><dt>Agence</dt><dd>{client.branch}</dd></div>
-            <div className="span-2"><dt>Produit</dt><dd><ProductField client={client} /></dd></div>
-            <div className="span-2"><dt>Pièce d'identité · photos</dt><dd><IdDocument customerId={client.id} /></dd></div>
+          <div className="cd-mini">
+            <div><b>{client.monthlyAvg ? "+" + fmt(client.monthlyAvg) : "0"}</b><span>dépôts ce mois</span></div>
+            <div><b>{client.txCount}</b><span>mouvements</span></div>
+            <div><b>{p.commitmentAmount ? fmt(p.commitmentAmount) : "—"}</b><span>dépôt habituel</span></div>
+          </div>
+
+          <dl className="cd-kv">
+            <dt>Agent référent</dt><dd>{client.agent}</dd>
+            <dt>Pièce d'identité</dt><dd className={client.idNumber ? "mono" : "cell-sub"}>{client.idNumber || "Non renseignée"}</dd>
+            <dt>Activité</dt><dd className={activityText ? undefined : "cell-sub"}>{activityText || "Non renseignée"}</dd>
+            {(p.gender || age) && <><dt>Profil</dt><dd>{[p.gender && GENDER[p.gender], age && `${age} ans`, p.maritalStatus && MARITAL[p.maritalStatus], p.children ? `${p.children} enfant${p.children > 1 ? "s" : ""}` : null].filter(Boolean).join(" · ")}</dd></>}
+            <dt>Client depuis</dt><dd>{new Date(client.joined).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}</dd>
           </dl>
 
-          <section className="drawer-section" aria-labelledby="cd-suivi">
-            <div style={{ display: "flex", alignItems: "baseline", marginBottom: 6 }}>
-              <div id="cd-suivi" className="card-title">Suivi</div>
-              <span className="cell-sub" style={{ marginLeft: "auto" }}>{open === 0 ? "complet" : `${open} à faire`}</span>
+          <section className="drawer-section" aria-labelledby="cd-lieu">
+            <div className="cd-sec"><span id="cd-lieu">Lieu</span></div>
+            <div className="cd-loc">
+              <div className="cd-loc-ic" aria-hidden="true"><I.Pin size={20}/></div>
+              <div className="cd-loc-t">
+                <b className={p.address ? undefined : "cell-sub"}>{p.address || "Lieu non renseigné"}</b>
+                {p.landmarks && <span>{p.landmarks}</span>}
+                <span className="cd-loc-m">{client.lastTx ? `Dernier passage ${relTime(client.lastTx)}` : "Aucun passage enregistré"}</span>
+              </div>
             </div>
-            <ul className="cd-steps">
-              {steps.map(([label, ok]) => (
-                <li key={label} className={ok ? "ok" : ok === null ? "" : "todo"}>
-                  <i aria-hidden="true">{ok ? <I.Check size={12} strokeWidth={2.4}/> : null}</i>
-                  <span>{label}</span>
+          </section>
+
+          <section className="drawer-section cd-photos" aria-labelledby="cd-photos">
+            <div className="cd-sec"><span id="cd-photos">Photos de la pièce</span><small>portrait et lieu : sur le TPE</small></div>
+            <IdDocument customerId={client.id} />
+          </section>
+
+          {activity && <Regularity days={activity.days} />}
+
+          <section className="drawer-section" aria-labelledby="cd-suivi">
+            <div className="cd-sec"><span id="cd-suivi">Suivi</span><small>{done} / {steps.length}</small>
+              <div className="cd-ckbar" aria-hidden="true"><i style={{ width: `${(done / steps.length) * 100}%` }}/></div>
+            </div>
+            <ul className="cd-ck">
+              {steps.map(([label, ok, detail]) => (
+                <li key={label} className={ok ? "on" : ""}>
+                  <i aria-hidden="true">{ok ? <I.Check size={13} strokeWidth={2.6}/> : null}</i>
+                  <div><b>{label}</b>{detail && <span>{detail}</span>}</div>
                   <span className="sr-only">{ok ? "fait" : ok === null ? "chargement" : "à faire"}</span>
                 </li>
               ))}
             </ul>
           </section>
 
-          <ClientProfile key={client.id} client={client} />
-
-          <div className="drawer-section">
-            <div style={{ display: "flex", alignItems: "baseline", marginBottom: 6 }}>
-              <div className="card-title">Historique récent</div>
-              {history && history.length > 0 && (
-                <span className="cell-sub" style={{ marginLeft: "auto" }}>{history.length} dernier{history.length > 1 ? "s" : ""} mouvement{history.length > 1 ? "s" : ""}</span>
-              )}
+          <section className="drawer-section" aria-labelledby="cd-hist">
+            <div className="cd-sec"><span id="cd-hist">Historique</span>
+              {client.txCount > 0 && <button className="cd-link" onClick={() => go("tx", { q: client.name })}>Voir tout · {client.txCount}</button>}
             </div>
-            <div className="tx-list" style={{ padding: 0 }}>
-              {history === undefined && <TableSkeleton rows={3} label="Chargement de l'historique…" />}
-              {history && history.length === 0 && <div className="cell-sub" style={{ padding: 12 }}>Aucun mouvement</div>}
+            {history === undefined && <TableSkeleton rows={3} label="Chargement de l'historique…" />}
+            {history && history.length === 0 && <div className="cell-sub" style={{ padding: "6px 0" }}>Aucun mouvement</div>}
+            <ol className="cd-tl">
               {(history ?? []).map((t) => (
-                <div key={t.id} className="tx-row">
-                  <div className={"tx-icon " + t.type}>{t.type === "in" ? <I.ArrowDown size={14}/> : <I.ArrowUp size={14}/>}</div>
-                  <div style={{ minWidth: 0 }}>
-                    <div className="tx-name">{t.label}{t.status === "annulée" ? " (annulé)" : ""}</div>
-                    <div className="tx-time">{fmtDateTime(t.timestamp)} · {t.agent}</div>
-                  </div>
-                  <div className={"tx-amount " + t.type}>{t.type === "in" ? "+" : "−"}{fmt(t.amount)}<span className="u">FCFA</span></div>
-                </div>
+                <li key={t.id}>
+                  <i className={t.status === "annulée" ? "" : t.type === "in" ? "ok" : "out"} aria-hidden="true"/>
+                  <span>{t.label} · {t.agent}{t.status === "annulée" ? " (annulé)" : ""}<small>{fmtDateTime(t.timestamp)}</small></span>
+                  <em className={t.type === "in" ? "vin" : "vout"}>{t.type === "in" ? "+" : "−"}{fmt(t.amount)}</em>
+                </li>
               ))}
-            </div>
-          </div>
+            </ol>
+          </section>
         </div>
       </aside>
     </>
