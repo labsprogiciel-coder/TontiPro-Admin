@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react'
 import { useMutation, useQuery } from 'convex/react'
 import { api } from '../../convex/_generated/api'
 import { I } from '../icons'
-import { errorMessage, fmt, fmtDateTime, initials, SortHead, pressable, relTime, KPI, KpiSkeleton, TableSkeleton, PageHeader, SearchInput } from '../components'
+import { downloadCsv, errorMessage, fmt, fmtDateTime, initials, SortHead, pressable, relTime, KpiSkeleton, TableSkeleton, PageHeader, SearchInput, FilterCards, TableHead } from '../components'
 import { Pager, usePaged } from '../components/Pager'
 import IdDocument from '../components/IdDocument'
 import ClientProfile from '../components/ClientProfile'
@@ -140,16 +140,19 @@ function ClientDrawer({ client, onClose }) {
   )
 }
 
+const STATUS_LABEL = { actif: "Actif", attente: "KYC en attente", archive: "Archivé" }
+const SORT_LABEL = { name: "triés par nom", village: "triés par village", branch: "triés par agence", balance: "triés par solde", monthlyAvg: "triés par dépôts du mois", txCount: "triés par mouvements", agent: "triés par agent", status: "triés par statut" }
+
 /** Client list with status and agent filters, sorting, search, table/card views and the detail drawer. */
-export default function ClientsPage() {
-  const [q, setQ] = useState("")
+export default function ClientsPage({ intent }) {
+  const [q, setQ] = useState(intent?.q ?? "")
   const [seg, setSeg] = useState("tous")
   const [sortBy, setSortBy] = useState("balance")
   const [sortDir, setSortDir] = useState("desc")
   const [agent, setAgent] = useState("tous")
   const [view, setView] = useState("table")
   const [selected, setSelected] = useState(new Set())
-  const [openClient, setOpenClient] = useState(null)
+  const [openClient, setOpenClient] = useState(intent?.clientId ? { id: intent.clientId } : null)
 
   const rows = useQuery(api.admin.listCustomers)
   const CLIENTS = rows ?? []
@@ -197,59 +200,38 @@ export default function ClientsPage() {
   }
 
   const sumBalance = CLIENTS.reduce((s, c) => s + c.balance, 0)
-  const CLIENT_KPIS = [
-    { label: "Clients (total)", value: String(counts.tous),    unit: "",     delta: String(counts.tous),    dir: "up", note: "fiches",              icon: "users" },
-    { label: "Actifs",          value: String(counts.actif),   unit: "",     delta: counts.tous ? Math.round(counts.actif / counts.tous * 100) + "%" : "—", dir: "up", note: "du portefeuille", icon: "users" },
-    { label: "Solde moyen",     value: fmt(counts.tous ? Math.round(sumBalance / counts.tous) : 0), unit: "FCFA", delta: fmt(sumBalance), dir: "up", note: "FCFA cumulés", icon: "wallet" },
-    { label: "En attente KYC",  value: String(counts.attente), unit: "",     delta: String(counts.archive), dir: counts.archive ? "down" : "up", note: "rejetés", icon: "shield" },
+  const pct = (n) => counts.tous ? Math.round(n / counts.tous * 100) : 0
+  const FILTERS = [
+    { k: "tous",    label: "Tous",           value: counts.tous,    note: `${fmt(sumBalance)} FCFA d'épargne` },
+    { k: "actif",   label: "Actifs",         value: counts.actif,   unit: `${pct(counts.actif)} %`, note: "comptes vérifiés", dot: "var(--pos)" },
+    { k: "attente", label: "KYC en attente", value: counts.attente, note: "inscrits sur le terrain", dot: "var(--warn)" },
+    { k: "archive", label: "Archivés",       value: counts.archive, note: "KYC rejeté", dot: "#b9b6ad" },
   ]
+  const exportCsv = () => downloadCsv(`clients-${new Date().toISOString().slice(0, 10)}.csv`,
+    ["Nom", "Téléphone", "Village", "Agence", "Solde (FCFA)", "Ce mois (FCFA)", "Mouvements", "Agent", "Statut"],
+    filtered.map(c => [c.name, c.phone, c.village, c.branch, c.balance, c.monthlyAvg, c.txCount, c.agent, STATUS_LABEL[c.status] ?? c.status]))
 
   return (
     <div className="clients-page">
-      <PageHeader
-        crumbs={["Clients"]}
-        title="Clients"
-      >
+      <PageHeader crumbs={["Clients"]} title="Clients"
+        sub={rows ? `${counts.tous} client${counts.tous > 1 ? "s" : ""} · ${fmt(sumBalance)} FCFA d'épargne` : undefined}>
+        <button className="btn" onClick={exportCsv} disabled={!filtered.length}><I.Export size={14}/>Exporter</button>
         <ImportButton kind="customers" />
       </PageHeader>
 
-      {rows === undefined ? <KpiSkeleton /> : (
-        <section className="kpi-row">
-          {CLIENT_KPIS.map(k => <KPI key={k.label} k={k}/>)}
-        </section>
-      )}
-      <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginBottom: 12 }}>
-        <SearchInput placeholder="Nom, téléphone, village…" value={q} onChange={e => setQ(e.target.value)} />
-        <button className="btn"><I.Export size={14}/>Exporter</button>
-        <button className="btn brand"><I.Plus size={14} stroke="white"/>Nouveau client</button>
-      </div>
+      {rows === undefined ? <KpiSkeleton /> : <FilterCards items={FILTERS} value={seg} onChange={setSeg} label="Filtrer par statut" />}
 
       <div className="card" style={{ marginBottom: 14 }}>
-        <div className="filter-bar">
-          <div className="seg-tabs">
-            {[
-              { k: "tous",    label: "Tous",        n: counts.tous },
-              { k: "actif",   label: "Actifs",      n: counts.actif },
-              { k: "attente", label: "En attente",  n: counts.attente },
-              { k: "archive", label: "Archivés",    n: counts.archive },
-            ].map(t => (
-              <button key={t.k} aria-pressed={seg === t.k} className={"seg-tab " + (seg === t.k ? "on" : "")} onClick={() => setSeg(t.k)}>
-                {t.label}<span className="seg-count">{t.n}</span>
-              </button>
-            ))}
-          </div>
-          <div className="filter-spacer"/>
-          <label className="filter-group">
-            <span className="filter-label">Agent</span>
-            <select className="filter-select" value={agent} onChange={e => setAgent(e.target.value)}>
-              {agents.map(a => <option key={a} value={a}>{a === "tous" ? "Tous les agents" : a}</option>)}
-            </select>
-          </label>
+        <TableHead title={`${filtered.length} client${filtered.length > 1 ? "s" : ""}`} sub={SORT_LABEL[sortBy]}>
+          <SearchInput placeholder="Nom, téléphone, village…" value={q} onChange={e => setQ(e.target.value)} />
+          <select className="filter-select" value={agent} onChange={e => setAgent(e.target.value)} aria-label="Agent">
+            {agents.map(a => <option key={a} value={a}>{a === "tous" ? "Agent : tous" : a}</option>)}
+          </select>
           <div className="seg">
             <button aria-pressed={view === "table"} className={view === "table" ? "on" : ""} onClick={() => setView("table")}>Tableau</button>
             <button aria-pressed={view === "cards"} className={view === "cards" ? "on" : ""} onClick={() => setView("cards")}>Cartes</button>
           </div>
-        </div>
+        </TableHead>
 
         {selected.size > 0 && (
           <div className="bulk-bar">
@@ -354,7 +336,7 @@ export default function ClientsPage() {
       </div>
 
       {/* Latest row, so edits made in the drawer show up in it */}
-      <ClientDrawer client={openClient && ((rows ?? []).find(r => r.id === openClient.id) ?? openClient)} onClose={() => setOpenClient(null)} />
+      <ClientDrawer client={openClient && ((rows ?? []).find(r => r.id === openClient.id) ?? (openClient.name ? openClient : null))} onClose={() => setOpenClient(null)} />
     </div>
   )
 }

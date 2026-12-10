@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react'
 import { useQuery, useMutation } from 'convex/react'
 import { api } from '../../convex/_generated/api'
 import { I } from '../icons'
-import { errorMessage, fmt, fmtDateTime, fmtDuration, initials, mapUrl, KpiSkeleton, TableSkeleton, PageHeader, SearchInput } from '../components'
+import { downloadCsv, errorMessage, fmt, fmtDateTime, fmtDuration, initials, mapUrl, KpiSkeleton, TableSkeleton, PageHeader, SearchInput, FilterCards, TableHead } from '../components'
 import { Pager, usePaged } from '../components/Pager'
 import { ImportButton } from '../components/ImportDialog'
 import { useDialog } from '../components/useDialog'
@@ -138,8 +138,8 @@ function TxDrawer({ tx, onClose, can }) {
 }
 
 /** Movements list with period, type, channel and agent filters, search, totals and the detail drawer. */
-export default function TransactionsPage() {
-  const [q, setQ] = useState("")
+export default function TransactionsPage({ intent }) {
+  const [q, setQ] = useState(intent?.q ?? "")
   const [seg, setSeg] = useState("tous")
   const [channel, setChannel] = useState("tous")
   const [agent, setAgent] = useState("tous")
@@ -190,88 +190,48 @@ export default function TransactionsPage() {
   const sumOf = (xs) => xs.reduce((s, t) => s + t.amount, 0)
   const ins  = TX_FULL.filter(t => t.type === "in"  && t.status === "validée")
   const outs = TX_FULL.filter(t => t.type === "out" && t.status === "validée")
-  const TX_KPIS = [
-    { label: "Volume du jour", value: fmt(sumOf(todayRows)), unit: "FCFA", note: `${todayRows.length} mouvement${todayRows.length > 1 ? "s" : ""}`, icon: "wallet" },
-    { label: "Dépôts",         value: String(ins.length),    unit: "",     note: `${fmt(sumOf(ins))} FCFA`,  icon: "receipt" },
-    { label: "Décaissements",  value: String(outs.length),   unit: "",     note: `${fmt(sumOf(outs))} FCFA`, icon: "receipt" },
-    { label: "En attente",     value: String(counts.pending), unit: "",    note: "Approbation requise",     icon: "cloud" },
+  const pendingRows = TX_FULL.filter(t => t.status === "en attente")
+  const PERIOD_LABEL = { "24h": "sur 24 h", "7j": "sur 7 jours", "30j": "sur 30 jours", "Tout": "au total" }
+  const FILTERS = [
+    { k: "tous",    label: "Tous",          value: counts.tous, note: `+${fmt(sumOf(ins))} · −${fmt(sumOf(outs))} FCFA` },
+    { k: "in",      label: "Dépôts",        value: counts.in,   note: `${fmt(sumOf(ins))} FCFA`, dot: "var(--pos)" },
+    { k: "out",     label: "Sorties",       value: counts.out,  note: `${fmt(sumOf(outs))} FCFA · retraits et décaissements`, dot: "var(--brand-ink)" },
+    { k: "pending", label: "En attente",    value: counts.pending, note: counts.pending ? `${fmt(sumOf(pendingRows))} FCFA à approuver` : "rien à approuver", dot: "var(--warn)" },
   ]
+  const exportCsv = () => downloadCsv(`transactions-${new Date().toISOString().slice(0, 10)}.csv`,
+    ["Date", "ID", "Type", "Client", "Agent", "Canal", "TPE", "Montant (FCFA)", "Statut"],
+    filtered.map(t => [fmtDateTime(t.timestamp), t.id, t.label, t.client, t.agent, t.channel, t.tpe, (t.type === "out" ? -1 : 1) * t.amount, t.status]))
 
   return (
     <div className="tx-page">
-      <PageHeader
-        crumbs={["Transactions"]}
-        title="Transactions"
-      >
-        <ImportButton kind="transactions" />
-      </PageHeader>
-
-      {rows === undefined ? <KpiSkeleton /> : (
-        <section className="kpi-row">
-          {TX_KPIS.map(k => (
-            <div className="kpi" key={k.label}>
-              <div className="kpi-label">
-                {k.icon === "wallet"  && <I.Wallet/>}
-                {k.icon === "receipt" && <I.Receipt/>}
-                {k.icon === "cloud"   && <I.Cloud/>}
-                {k.label}
-              </div>
-              <div className="kpi-value">{k.value}{k.unit && <span className="unit">{k.unit}</span>}</div>
-              <div className="kpi-foot">
-                <span>{k.note}</span>
-              </div>
-            </div>
-          ))}
-        </section>
-      )}
-      
-      <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginBottom: 12 }}>
-        <SearchInput placeholder="Client, ID, TPE…" value={q} onChange={e => setQ(e.target.value)} />
-        <div className="seg">
+      <PageHeader crumbs={["Transactions"]} title="Transactions"
+        sub={rows ? `${counts.tous} mouvement${counts.tous > 1 ? "s" : ""} ${PERIOD_LABEL[period]} · net ${sumOf(ins) - sumOf(outs) >= 0 ? "+" : "−"}${fmt(Math.abs(sumOf(ins) - sumOf(outs)))} FCFA · ${fmt(sumOf(todayRows))} FCFA aujourd'hui` : undefined}>
+        <div className="seg" role="group" aria-label="Période">
           {["24h","7j","30j","Tout"].map(p => (
             <button key={p} aria-pressed={period === p} className={period === p ? "on" : ""} onClick={() => setPeriod(p)}>{p}</button>
           ))}
         </div>
-        <button className="btn"><I.Export size={14}/>Exporter CSV</button>
-        </div>
-      <div className="card">
-        <div className="filter-bar">
-          <div className="seg-tabs">
-            {[
-              { k: "tous",    label: "Tous",       n: counts.tous },
-              { k: "in",      label: "Dépôts",     n: counts.in },
-              { k: "out",     label: "Décaissements", n: counts.out },
-              { k: "pending", label: "En attente", n: counts.pending },
-            ].map(t => (
-              <button key={t.k} aria-pressed={seg === t.k} className={"seg-tab " + (seg === t.k ? "on" : "")} onClick={() => setSeg(t.k)}>
-                {t.label}<span className="seg-count">{t.n}</span>
-              </button>
-            ))}
-          </div>
-          <div className="filter-spacer"/>
-          <label className="filter-group">
-            <span className="filter-label">Canal</span>
-            <select className="filter-select" value={channel} onChange={e => setChannel(e.target.value)}>
-              {channels.map(c => <option key={c} value={c}>{c === "tous" ? "Tous" : c}</option>)}
-            </select>
-          </label>
-          <label className="filter-group">
-            <span className="filter-label">Agent</span>
-            <select className="filter-select" value={agent} onChange={e => setAgent(e.target.value)}>
-              {agents.map(a => <option key={a} value={a}>{a === "tous" ? "Tous" : a}</option>)}
-            </select>
-          </label>
-        </div>
+        <button className="btn" onClick={exportCsv} disabled={!filtered.length}><I.Export size={14}/>Exporter</button>
+        <ImportButton kind="transactions" />
+      </PageHeader>
 
-        <div className="bulk-bar" style={{ background: "var(--surface-2)" }}>
-          <span style={{ color: "var(--ink-3)" }}>Total filtré</span>
-          <span style={{ color: "var(--pos)", fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>+{fmt(totalIn)} FCFA</span>
-          <span style={{ color: "var(--neg)", fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>−{fmt(totalOut)} FCFA</span>
-          <span style={{ color: "var(--ink-3)" }}>·</span>
-          <span style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>Net {net >= 0 ? "+" : "−"}{fmt(Math.abs(net))} FCFA</span>
-          <div style={{ flex: 1 }}/>
-          <span style={{ color: "var(--ink-3)" }}>{filtered.length} mouvement{filtered.length > 1 ? "s" : ""}</span>
-        </div>
+      {rows === undefined ? <KpiSkeleton /> : <FilterCards items={FILTERS} value={seg} onChange={setSeg} label="Filtrer par type" />}
+
+      <div className="card">
+        <TableHead title={`${filtered.length} mouvement${filtered.length > 1 ? "s" : ""}`}
+          sub={<>
+            <span style={{ color: "var(--pos)", fontWeight: 600 }}>+{fmt(totalIn)}</span>{" · "}
+            <span style={{ color: "var(--brand-ink)", fontWeight: 600 }}>−{fmt(totalOut)}</span>{" · net "}
+            <b style={{ color: "var(--ink-strong)" }}>{net >= 0 ? "+" : "−"}{fmt(Math.abs(net))} FCFA</b>
+          </>}>
+          <SearchInput placeholder="Client, ID, TPE…" value={q} onChange={e => setQ(e.target.value)} />
+          <select className="filter-select" value={channel} onChange={e => setChannel(e.target.value)} aria-label="Canal">
+            {channels.map(c => <option key={c} value={c}>{c === "tous" ? "Canal : tous" : c}</option>)}
+          </select>
+          <select className="filter-select" value={agent} onChange={e => setAgent(e.target.value)} aria-label="Agent">
+            {agents.map(a => <option key={a} value={a}>{a === "tous" ? "Agent : tous" : a}</option>)}
+          </select>
+        </TableHead>
 
         <div className="table-wrap">
           <table className="data-table">

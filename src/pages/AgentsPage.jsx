@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo } from 'react'
 import { useQuery, useMutation } from 'convex/react'
 import { api } from '../../convex/_generated/api'
 import { I } from '../icons'
-import { errorMessage, fmt, fmtDuration, initials, mapUrl, relTime, KpiSkeleton, TableSkeleton, PageHeader, SearchInput } from '../components'
+import { errorMessage, fmt, fmtDuration, initials, mapUrl, relTime, KpiSkeleton, TableSkeleton, PageHeader, SearchInput, FilterCards, TableHead } from '../components'
 import { Pager, usePaged } from '../components/Pager'
 import { NewStaffDrawer, StaffDrawer } from '../components/StaffDrawers'
 import { ImportButton } from '../components/ImportDialog'
@@ -241,13 +241,13 @@ function FleetRow({ device, agents, canBind }) {
 }
 
 /** Render agent filters, collection summaries, and the terminal fleet with binding controls. */
-export default function AgentsPage() {
-  const [q, setQ] = useState("")
+export default function AgentsPage({ intent }) {
+  const [q, setQ] = useState(intent?.q ?? "")
   const [branch, setBranch] = useState("toutes")
   const [role, setRole] = useState("tous")
   const [creating, setCreating] = useState(false)
-  const [staffId, setStaffId]   = useState(null)
-  const [tab, setTab]           = useState("agents")
+  const [staffId, setStaffId]   = useState(intent?.staffId ?? null)
+  const [tab, setTab]           = useState(intent?.tab ?? "agents")
   // Re-render every minute: online/offline and the alerts depend on the time
   // since the last check-in, which moves even when the data doesn't
   const [, setTick] = useState(0)
@@ -291,74 +291,78 @@ export default function AgentsPage() {
   const collected  = AGENTS.reduce((s, a) => s + a.collected, 0)
   const txMonth    = AGENTS.reduce((s, a) => s + a.txMonth, 0)
   const collectors = AGENTS.filter(a => a.txMonth > 0)
-  const AGENT_KPIS = [
-    { label: "TPE en service",    value: String(activeTpe), unit: `/${fleet.length}`, note: `${fleet.length - activeTpe} hors service · ${staleTpe} hors ligne`, icon: "users" },
-    { label: "Collecte du mois",  value: fmt(collected),    unit: "FCFA", note: `${txMonth} transactions`, icon: "wallet" },
-    { label: "Agents actifs",     value: String(AGENTS.filter(a => a.status === "active").length), unit: `/${AGENTS.length}`, note: `${branches.length - 1} agences`, icon: "cloud" },
-    { label: "Tx / agent · moy.", value: String(collectors.length ? Math.round(txMonth / collectors.length) : 0), unit: "", note: "ce mois, agents collecteurs", icon: "receipt" },
+  const AGENT_CARDS = [
+    { k: "agents",   label: "Agents actifs",        value: AGENTS.filter(a => a.status === "active").length, unit: `/ ${AGENTS.length}`, note: `${branches.length - 1} agence${branches.length > 2 ? "s" : ""}` },
+    { k: "tpe",      label: "Terminaux en service", value: activeTpe, unit: `/ ${fleet.length}`, note: `${fleet.length - activeTpe} hors service · ${staleTpe} hors ligne` },
+    { k: "collecte", label: "Collecte du mois",     value: fmt(collected), unit: "FCFA", note: `${txMonth} transactions` },
+    { k: "moy",      label: "Transactions par agent", value: collectors.length ? Math.round(txMonth / collectors.length) : 0, note: "moyenne du mois, agents collecteurs" },
   ]
+  // "À traiter": binding requests first (oldest first), then devices with alerts
+  const todo = [
+    ...fleet.filter(d => d.requestedBy).sort((a, b) => (a.requestedAt ?? 0) - (b.requestedAt ?? 0)).map(d => ({
+      key: "bind-" + d.serial, urgent: true, icon: <I.Phone size={16} />,
+      title: `Demande de liaison · ${d.serial}`, sub: `${d.requester ?? "—"} · vérifiez le numéro affiché sur l'écran`,
+    })),
+    ...fleet.filter(d => !d.requestedBy && deviceAlerts(d).length).map(d => ({
+      key: "alert-" + d.serial, icon: <I.Alert size={16} />,
+      title: `${deviceAlerts(d)[0].label} · ${d.serial}`,
+      sub: [(d.agents ?? []).map(a => a.name).join(", ") || "Non affecté", ...deviceAlerts(d).slice(1).map(a => a.label)].join(" · "),
+    })),
+  ]
+  const openTpe = () => setTab("tpe")
+  const tabs = (
+    <div className="seg-tabs" role="tablist" aria-label="Agents ou terminaux">
+      <button role="tab" aria-selected={tab === "agents"} className={"seg-tab" + (tab === "agents" ? " on" : "")} onClick={() => setTab("agents")}>
+        Agents <span className="seg-count">{AGENTS.length}</span>
+      </button>
+      <button role="tab" aria-selected={tab === "tpe"} className={"seg-tab" + (tab === "tpe" ? " on" : "")} onClick={() => setTab("tpe")}>
+        Terminaux <span className="seg-count">{fleet.length}</span>
+      </button>
+    </div>
+  )
 
   return (
     <div className="agents-page">
-      <PageHeader
-        crumbs={["Agents et terminaux"]}
-        title="Agents & terminaux"
-      >
+      <PageHeader crumbs={["Agents et terminaux"]} title="Agents et terminaux"
+        sub={rows && devices ? `${AGENTS.length} membre${AGENTS.length > 1 ? "s" : ""} · ${fleet.length} terminau${fleet.length > 1 ? "x" : ""} · ${branches.length - 1} agence${branches.length > 2 ? "s" : ""}` : undefined}>
         {/* IT admins can't open Clients or Transactions: their way in */}
         {!can.audit && <ImportButton />}
-      </PageHeader>
-      <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginBottom: 12 }}>
-        <SearchInput placeholder="Nom, téléphone, TPE…" value={q} onChange={e => setQ(e.target.value)} />
         {can.manageStaff && (
-          <button className="btn brand" onClick={() => setCreating(true)}><I.Plus size={14} stroke="white"/>Nouvel agent</button>
+          <button className="btn primary" onClick={() => setCreating(true)}><I.Plus size={14} stroke="white"/>Nouvel agent</button>
         )}
-      </div>
+      </PageHeader>
       {rows === undefined || devices === undefined ? <KpiSkeleton /> : (
-        <section className="kpi-row">
-          {AGENT_KPIS.map(k => (
-            <div className="kpi" key={k.label}>
-              <div className="kpi-label">
-                {k.icon === "users"   && <I.Users/>}
-                {k.icon === "wallet"  && <I.Wallet/>}
-                {k.icon === "receipt" && <I.Receipt/>}
-                {k.icon === "cloud"   && <I.Cloud/>}
-                {k.label}
-              </div>
-              <div className="kpi-value">{k.value}{k.unit && <span className="unit">{k.unit}</span>}</div>
-              <div className="kpi-foot">
-                <span>{k.note}</span>
-              </div>
-            </div>
-          ))}
-        </section>
+        <div className={"ag-top" + (todo.length ? "" : " solo")}>
+          <FilterCards items={AGENT_CARDS} />
+          {todo.length > 0 && (
+            <section className="card ag-todo" aria-labelledby="ag-todo">
+              <div className="db-ch"><h2 id="ag-todo">À traiter</h2><span className="db-count">{todo.length}</span></div>
+              <ul className="db-tlist">
+                {todo.slice(0, 4).map(t => (
+                  <li key={t.key} className={"db-task" + (t.urgent ? " urgent" : "")}>
+                    <span className="db-tn" aria-hidden="true">{t.icon}</span>
+                    <span className="db-tt"><b>{t.title}</b><span>{t.sub}</span></span>
+                    <button type="button" className={"db-tb" + (t.urgent ? " pri" : "")} onClick={openTpe}>Voir</button>
+                  </li>
+                ))}
+              </ul>
+              {todo.length > 4 && <button type="button" className="btn ghost sm" style={{ alignSelf: "flex-start" }} onClick={openTpe}>+ {todo.length - 4} autre{todo.length > 5 ? "s" : ""}</button>}
+            </section>
+          )}
+        </div>
       )}
-      <div className="seg-tabs" role="tablist" aria-label="Agents ou terminaux" style={{ marginBottom: 12 }}>
-        <button role="tab" aria-selected={tab === "agents"} className={"seg-tab" + (tab === "agents" ? " on" : "")} onClick={() => setTab("agents")}>
-          Flotte d'agents <span className="seg-count">{AGENTS.length}</span>
-        </button>
-        <button role="tab" aria-selected={tab === "tpe"} className={"seg-tab" + (tab === "tpe" ? " on" : "")} onClick={() => setTab("tpe")}>
-          Parc de terminaux <span className="seg-count">{fleet.length}</span>
-          {alertedTpe > 0 && <span className="tag alerte" title="TPE en alerte">{alertedTpe} en alerte</span>}
-        </button>
-      </div>
 
       {tab === "agents" && (
       <div className="card" role="tabpanel">
-        <div className="card-head">
-          <div className="filter-spacer"/>
-          <label className="filter-group">
-            <span className="filter-label">Agence</span>
-            <select className="filter-select" value={branch} onChange={e => setBranch(e.target.value)}>
-              {branches.map(b => <option key={b} value={b}>{b === "toutes" ? "Toutes" : b}</option>)}
-            </select>
-          </label>
-          <label className="filter-group">
-            <span className="filter-label">Rôle</span>
-            <select className="filter-select" value={role} onChange={e => setRole(e.target.value)}>
-              {roles.map(r => <option key={r} value={r}>{r === "tous" ? "Tous" : r}</option>)}
-            </select>
-          </label>
-        </div>
+        <TableHead title={tabs}>
+          <SearchInput placeholder="Nom, téléphone, TPE…" value={q} onChange={e => setQ(e.target.value)} />
+          <select className="filter-select" value={branch} onChange={e => setBranch(e.target.value)} aria-label="Agence">
+            {branches.map(b => <option key={b} value={b}>{b === "toutes" ? "Agence : toutes" : b}</option>)}
+          </select>
+          <select className="filter-select" value={role} onChange={e => setRole(e.target.value)} aria-label="Rôle">
+            {roles.map(r => <option key={r} value={r}>{r === "tous" ? "Rôle : tous" : r}</option>)}
+          </select>
+        </TableHead>
 
         <div className="table-wrap">
           <table className="data-table">
@@ -445,11 +449,13 @@ export default function AgentsPage() {
 
       {tab === "tpe" && (
       <div className="card" role="tabpanel">
-        <div className="card-head">
-          {pendingTpe > 0 && <span className="tag attente">{pendingTpe} demande{pendingTpe > 1 ? "s" : ""} de liaison</span>}
-          {alertedTpe > 0 && <span className="tag alerte">{alertedTpe} TPE en alerte</span>}
-          <span className="card-sub" style={{ marginLeft: "auto" }}>{fleet.length} TPE enregistrés · liaison réservée à l'Admin IT</span>
-        </div>
+        <TableHead title={tabs} sub={[
+            pendingTpe ? `${pendingTpe} demande${pendingTpe > 1 ? "s" : ""} de liaison` : null,
+            alertedTpe ? `${alertedTpe} en alerte` : null,
+            "liaison réservée à l'Admin IT",
+          ].filter(Boolean).join(" · ")}>
+          <SearchInput placeholder="Série, modèle, agent…" value={q} onChange={e => setQ(e.target.value)} />
+        </TableHead>
         <div className="table-wrap">
           <table className="data-table">
             <thead>

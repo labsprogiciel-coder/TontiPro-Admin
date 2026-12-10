@@ -306,7 +306,11 @@ export const dashboard = query({
       data.transactions
         .filter(
           (t) =>
-            t.timestamp >= dayStart && t.status === "completed" && !t.imported && !closed.has(t.agentId),
+            t.timestamp >= dayStart &&
+            t.status === "completed" &&
+            !t.imported &&
+            users.has(t.agentId) && // current branch staff, as openSessions
+            !closed.has(t.agentId),
         )
         .map((t) => t.agentId),
     ).size;

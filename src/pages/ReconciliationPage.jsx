@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react'
 import { useQuery, useMutation } from 'convex/react'
 import { api } from '../../convex/_generated/api'
 import { I } from '../icons'
-import { errorMessage, fmt, initials, PageHeader, PageSkeleton } from '../components'
+import { downloadCsv, errorMessage, fmt, initials, PageHeader, PageSkeleton, SearchInput, TableHead } from '../components'
 import { Pager, usePaged } from '../components/Pager'
 import LedgerCard from '../components/LedgerCard'
 
@@ -179,66 +179,71 @@ function ReconciliationIndex({ records: RECON_RECORDS, onOpen }) {
   const signedThisWeek   = closedWeek.filter(r => r.status === "signée").length
   const openSessions     = RECON_RECORDS.filter(r => r.status === "en cours")
 
-  const kpis = [
-    { label: "Sessions ouvertes",  value: String(openCount),      note: openCount === 1 ? "1 agent à liquider" : `${openCount} agents à liquider`, icon: "wallet" },
-    { label: "Écarts",             value: String(varianceCount),  note: "Enregistrés avec écart", icon: "alert" },
-    { label: "Écart cumulé (7 j)", value: fmt(totalVarianceAbs), unit: "FCFA", note: "Tous postes confondus", icon: "coin" },
-    { label: "Signées (7 j)",      value: String(signedThisWeek), note: `Sur ${closedWeek.length} session${closedWeek.length > 1 ? "s" : ""}`, icon: "check" },
-  ]
+  // Open discrepancies by age, for the "Écarts ouverts" card
+  const gaps = RECON_RECORDS.filter(r => r.status === "écart")
+  const gapTotal = gaps.reduce((s, r) => s + varianceOf(r).total, 0)
+  const age = (r) => (Date.now() - r.timestamp) / 86_400_000
+  const buckets = [
+    ["Moins de 2 jours", gaps.filter(r => age(r) < 2), "var(--brand)"],
+    ["2 à 7 jours", gaps.filter(r => age(r) >= 2 && age(r) <= 7), "var(--brand-ink)"],
+    ["Plus de 7 jours", gaps.filter(r => age(r) > 7), "#6c6b65"],
+  ].map(([l, rs, c]) => [l, rs.reduce((s, r) => s + varianceOf(r).total, 0), c])
+  const maxGap = Math.max(1, ...buckets.map(b => Math.abs(b[1])))
+  const toCount = openSessions.reduce((s, o) => s + sumLedger(o.expected), 0)
+  const PERIOD_LABEL = { "24h": "24 dernières heures", "7j": "7 derniers jours", "30j": "30 derniers jours", "Tout": "depuis le début" }
+
+  const exportCsv = () => downloadCsv(`reconciliations-${new Date().toISOString().slice(0, 10)}.csv`,
+    ["Date", "Agent", "Caisse", "Mouvements", "Théorique (FCFA)", "Compté (FCFA)", "Écart (FCFA)", "Statut", "Note"],
+    filtered.map(r => [r.date, r.agent, r.drawer, r.txCount, sumLedger(r.expected), r.status === "en cours" ? "" : sumLedger(r.counted),
+      r.status === "en cours" ? "" : varianceOf(r).total, STATUS_META[r.status].label, r.notes]))
 
   return (
     <div className="recon-page">
-      <PageHeader crumbs={["Réconciliation"]} title="Réconciliation de caisse">
-        <button className="btn"><I.Export size={14}/>Exporter</button>
-      </PageHeader>
-
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10, marginBottom: 18 }}>
-        <div className="search" style={{ width: 240 }}>
-          <I.Search /><input placeholder="ID, agent, caisse…" value={q} onChange={e => setQ(e.target.value)} />
-        </div>
-        <div className="seg">
+      <PageHeader crumbs={["Réconciliation"]} title="Réconciliation de caisse"
+        sub={`${new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })} · ${openCount ? `${openCount} caisse${openCount > 1 ? "s" : ""} à compter` : "aucune caisse à compter"}`}>
+        <div className="seg" role="group" aria-label="Période">
           {["24h","7j","30j","Tout"].map(p => (
             <button key={p} aria-pressed={period === p} className={period === p ? "on" : ""} onClick={() => setPeriod(p)}>{p}</button>
           ))}
         </div>
-      </div>
+        <button className="btn" onClick={exportCsv} disabled={!filtered.length}><I.Export size={14}/>Exporter</button>
+      </PageHeader>
 
-      <section className="kpi-row">
-        {kpis.map(k => (
-          <div className="kpi" key={k.label}>
-            <div className="kpi-label">
-              {k.icon === "wallet" && <I.Wallet/>}
-              {k.icon === "coin"   && <I.Coin/>}
-              {k.icon === "check"  && <I.Check/>}
-              {k.icon === "alert"  && <I.Bell/>}
-              {k.label}
-            </div>
-            <div className="kpi-value">{k.value}{k.unit && <span className="unit"> {k.unit}</span>}</div>
-            <div className="kpi-foot">
-              <span>{k.note}</span>
-            </div>
+      <div className="rc-top">
+        <section className="card rc-card" aria-labelledby="rc-today">
+          <div className="db-ch"><h2 id="rc-today">Caisses du jour</h2>
+            <span className="db-ch-sub">{openCount ? `théorique total ${fmt(toCount)} FCFA` : "toutes les caisses sont comptées"}</span></div>
+          <ul className="db-tlist">
+            {openSessions.map(o => (
+              <li key={o.id} className="db-task">
+                <span className="db-tn" aria-hidden="true">{o.agentInit}</span>
+                <span className="db-tt"><b>{o.agent}</b><span>{o.drawer} · ouverte à {o.opened} · {o.txCount} mouvement{o.txCount > 1 ? "s" : ""}</span></span>
+                <span className="rc-amt"><b>{fmt(sumLedger(o.expected))}<small>FCFA</small></b><span>à compter</span></span>
+                <button type="button" className="db-tb pri" onClick={() => onOpen(o.id)}>Compter</button>
+              </li>
+            ))}
+            {openCount === 0 && <li className="db-task empty"><span className="db-tt"><b>Rien à compter</b><span>Les caisses s'ouvrent au premier mouvement de la journée.</span></span></li>}
+          </ul>
+        </section>
+        <section className="card rc-card" aria-labelledby="rc-gaps">
+          <div className="db-ch"><h2 id="rc-gaps">Écarts ouverts</h2>
+            {varianceCount > 0 && <button type="button" className="db-go" aria-label="Voir les écarts" onClick={() => setSeg("ecarts")}><I.ArrowUR size={16} /></button>}</div>
+          <div className="db-big"><b className={gapTotal < 0 ? "rc-neg" : undefined} style={{ fontSize: 36 }}>{gapTotal === 0 ? "0" : (gapTotal > 0 ? "+" : "−") + fmt(Math.abs(gapTotal))}</b>
+            <span>FCFA · {varianceCount} session{varianceCount > 1 ? "s" : ""}</span></div>
+          <div className="rc-hb">
+            {buckets.map(([l, v, c]) => (
+              <div key={l}><span>{l}</span><i style={{ background: v ? c : "var(--canvas)", width: v ? `${Math.abs(v) / maxGap * 100}%` : "100%" }} /><em style={v ? undefined : { color: "var(--ink-3)" }}>{v === 0 ? "0" : (v > 0 ? "+" : "−") + fmt(Math.abs(v))}</em></div>
+            ))}
           </div>
-        ))}
-      </section>
+          <p className="rc-note">Écart cumulé sur 7 jours, tous postes : {fmt(totalVarianceAbs)} FCFA · {signedThisWeek} session{signedThisWeek > 1 ? "s" : ""} signée{signedThisWeek > 1 ? "s" : ""} sur {closedWeek.length}</p>
+        </section>
+      </div>
 
       <LedgerCard />
 
-      {openSessions.map(o => (
-        <div className="recon-banner" key={o.id}>
-          <div className="recon-banner-icon"><I.Wallet size={18}/></div>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 600, fontSize: 14 }}>Session du jour ouverte — {o.agent}</div>
-            <div style={{ fontSize: 12.5, color: "var(--ink-3)", marginTop: 2 }}>
-              {o.drawer} · premier mouvement à {o.opened} · {o.txCount} mouvements · théorique {fmt(o.expected.cash)} FCFA
-            </div>
-          </div>
-          <button className="btn" onClick={() => onOpen(o.id)}>Compter la caisse <I.Arrow size={12}/></button>
-        </div>
-      ))}
-
       <div className="card">
-        <div className="filter-bar">
-          <div className="seg-tabs">
+        <TableHead title="Sessions" sub={PERIOD_LABEL[period]}>
+          <div className="seg-tabs" role="group" aria-label="Filtrer par statut">
             {[
               { k: "tous",    label: "Toutes",   n: counts.tous    },
               { k: "ouverts", label: "En cours", n: counts.ouverts },
@@ -250,14 +255,11 @@ function ReconciliationIndex({ records: RECON_RECORDS, onOpen }) {
               </button>
             ))}
           </div>
-          <div className="filter-spacer"/>
-          <label className="filter-group">
-            <span className="filter-label">Agent</span>
-            <select className="filter-select" value={agent} onChange={e => setAgent(e.target.value)}>
-              {agents.map(a => <option key={a} value={a}>{a === "tous" ? "Tous" : a}</option>)}
-            </select>
-          </label>
-        </div>
+          <SearchInput placeholder="Agent, caisse, note…" value={q} onChange={e => setQ(e.target.value)} width={200} />
+          <select className="filter-select" value={agent} onChange={e => setAgent(e.target.value)} aria-label="Agent">
+            {agents.map(a => <option key={a} value={a}>{a === "tous" ? "Agent : tous" : a}</option>)}
+          </select>
+        </TableHead>
 
         <div className="table-wrap">
           <table className="data-table">
