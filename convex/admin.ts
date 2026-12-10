@@ -627,3 +627,63 @@ export const openSessions = query({
     return sessions;
   },
 });
+
+/**
+ * Paramètres: the caller's institution (name, country, currency, licence)
+ * and its branches. Any signed-in staff member may read it. Agent and client
+ * counts per branch, and member counts per role, are only filled for staff
+ * who can view the team (staff:manage, devices:bind or transactions:audit);
+ * an auditor gets them for their own branch only. Others get null counts.
+ */
+export const institution = query({
+  args: {},
+  handler: async (ctx) => {
+    const user = await requireUser(ctx);
+    const branch = await ctx.db.get(user.branchId);
+    const org = branch ? await ctx.db.get(branch.organizationId) : null;
+    if (!branch || !org) return null;
+    const branches = await ctx.db
+      .query("branches")
+      .withIndex("by_organization", (q) => q.eq("organizationId", org._id))
+      .collect();
+
+    let scope: Scope | undefined;
+    try { scope = await requireStaffViewer(ctx); } catch { scope = undefined; }
+    const visible = scope === undefined ? [] : branches.filter((b) => scope === null || b._id === scope);
+    const counts = new Map<string, { agents: number; clients: number }>();
+    const roleCounts: Record<string, number> = {};
+    for (const b of visible) {
+      const [users, customers] = await Promise.all([
+        ctx.db.query("users").filter((q) => q.eq(q.field("branchId"), b._id)).collect(),
+        ctx.db.query("customers").withIndex("by_branch", (q) => q.eq("branchId", b._id)).collect(),
+      ]);
+      counts.set(b._id, { agents: users.filter((u) => u.status === "active").length, clients: customers.length });
+      for (const u of users) {
+        if (u.status !== "active") continue;
+        const roles = await authz.getUserRoles(ctx, u._id).catch(() => []);
+        for (const r of new Set(roles.map((x) => x.role))) roleCounts[r] = (roleCounts[r] ?? 0) + 1;
+      }
+    }
+
+    return {
+      name: org.name,
+      country: org.country,
+      currency: org.currency,
+      licenseNumber: org.licenseNumber,
+      logoUrl: org.logoUrl ?? null,
+      branches: branches
+        .map((b) => ({
+          id: b._id,
+          name: b.name,
+          code: b.code,
+          location: b.location,
+          mine: b._id === user.branchId,
+          agents: counts.get(b._id)?.agents ?? null,
+          clients: counts.get(b._id)?.clients ?? null,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, "fr")),
+      roleCounts: scope === undefined ? null : roleCounts,
+      countsScope: scope === undefined ? "none" : scope === null ? "all" : "branch",
+    };
+  },
+});
